@@ -314,6 +314,7 @@ export interface AppAPI {
   ): Promise<string | null>;
   layoutMetrics(query: MediaQuery): Promise<MediaMetric[]>;
   openExternal(id: string): Promise<void>;
+  copyText(text: string): Promise<void>;
   copyFiles(ids: string[]): Promise<void>;
   copyPaths(ids: string[]): Promise<void>;
   renameFile(id: string, name: string): Promise<void>;

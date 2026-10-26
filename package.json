@@ -9,6 +9,7 @@
   "scripts": {
     "test:novels": "vitest run tests/unit/onlineNovels.test.ts tests/unit/readingSearch.test.ts",
     "test:reading:search": "node scripts/check-reading-search-app.mjs",
+    "test:shelf:app": "node scripts/check-archive-shelf-app.mjs",
     "test:window:app": "node scripts/check-window-chrome-app.mjs",
     "test:music:windows": "node scripts/check-music-windows-app.mjs",
     "test:novels:covers": "node scripts/check-novel-covers-app.mjs",

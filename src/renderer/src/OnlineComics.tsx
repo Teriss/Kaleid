@@ -4183,7 +4183,7 @@ export default function OnlineComics({
   };
   const copyTitle = async (title: string) => {
     try {
-      await navigator.clipboard.writeText(title);
+      await window.media.copyText(title);
       useApp.getState().notify("已复制标题");
     } catch (error) {
       report(error);

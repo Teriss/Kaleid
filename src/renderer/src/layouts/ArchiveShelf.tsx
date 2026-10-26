@@ -77,12 +77,14 @@ export default function ArchiveShelf({
     moved: boolean;
   } | null>(null);
   const suppressClick = useRef(false);
-  const scale = Math.max(
-    0.65,
-    Math.min(1.5, (height - 380) / shelfGeometry(520).rowHeight),
+  // Measure the bank itself: the surrounding flex layout reserves the actual
+  // navigation, caption and pagination heights before sizing the books.
+  const geometry = shelfGeometry(520);
+  const scale = Math.min(
+    Math.max(0.65, height / geometry.rowHeight),
+    Math.max(1, width) / 260,
   );
-  const viewport = Math.max(260, Math.min(680, (width - 64) / scale));
-  const geometry = shelfGeometry(viewport);
+  const viewport = Math.max(1, width) / scale;
   const lanes = visibleShelfLanes(lane, source.total, viewport, geometry, loop);
   const index = bookIndex(lane, source.total);
   const item = source.peek(index);
@@ -101,6 +103,15 @@ export default function ArchiveShelf({
     }
   };
   useLayoutEffect(() => paintRef.current());
+  useLayoutEffect(() => {
+    const current = drag.current;
+    if (!current) return;
+    // Rebase an in-progress gesture so resizing does not change its position.
+    current.x = current.lastX;
+    current.position = position.current;
+    current.velocity = 0;
+    current.lastAt = performance.now();
+  }, [scale]);
 
   function cancel() {
     cancelAnimationFrame(frame.current);
@@ -352,6 +363,13 @@ export default function ArchiveShelf({
   const wheelHandler = useRef<(event: WheelEvent) => void>(() => {});
   wheelHandler.current = (event) => {
     if (!interactive || event.ctrlKey || event.metaKey) return;
+    const shelf = ref.current?.closest(".archive-shelf");
+    if (
+      Math.abs(event.deltaY) > Math.abs(event.deltaX) &&
+      shelf &&
+      shelf.scrollHeight > shelf.clientHeight + 1
+    )
+      return;
     const direction =
       Math.abs(event.deltaX) > Math.abs(event.deltaY)
         ? event.deltaX
@@ -426,8 +444,12 @@ export default function ArchiveShelf({
         .join(" · ");
   return (
     <section
-      ref={ref}
       className="archive-shelf"
+      style={
+        {
+          "--archive-bank-min-height": `${geometry.rowHeight * 0.65}px`,
+        } as CSSProperties
+      }
       data-layout="archiveShelf"
       data-shelf-mode={mode}
       data-moving={moving}
@@ -436,13 +458,8 @@ export default function ArchiveShelf({
     >
       <div className="archive-shelf-content">
         <div
+          ref={ref}
           className={`archive-bank ${moving ? "is-dragging" : ""}`}
-          style={
-            {
-              height: g.rowHeight * scale,
-              width: viewport * scale,
-            } as CSSProperties
-          }
           onDragStart={(event) => event.preventDefault()}
           onClickCapture={(event) => {
             if (suppressClick.current) {
@@ -517,7 +534,7 @@ export default function ArchiveShelf({
             style={{
               width: viewport,
               height: g.rowHeight,
-              transform: `translateX(-50%) scale(${scale})`,
+              transform: `translate(-50%, -50%) scale(${scale})`,
             }}
           >
             {lanes.map((slot, order) => {

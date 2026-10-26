@@ -775,6 +775,12 @@ void app
         if (result) throw new Error(result);
         return;
       }
+      if (method === "copyText") {
+        const [text] = args;
+        if (typeof text !== "string") throw new Error("无效的剪贴板文本");
+        clipboard.writeText(text);
+        return;
+      }
       if (method === "copyFiles") {
         const targets = await call("resolvePaths", args[0]);
         await copyTargets(targets);

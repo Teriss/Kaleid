@@ -83,6 +83,7 @@ const methods = [
   "musicItems",
   "analyzeLoudness",
   "openExternal",
+  "copyText",
   "copyFiles",
   "copyPaths",
   "renameFile",
