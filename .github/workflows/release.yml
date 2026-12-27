@@ -1,0 +1,184 @@
+name: Release Kaleid
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "发布版本号（如 0.5.2；留空则使用 package.json 当前版本）"
+        required: false
+        type: string
+      prerelease:
+        description: "标记为 Pre-release"
+        required: false
+        default: false
+        type: boolean
+      notes:
+        description: "更新说明（留空则自动根据提交记录生成）"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-windows:
+    name: Build & Publish Windows Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Resolve version and tag
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $pkgVersion = [string]$pkg.version
+
+          if ("${{ github.event_name }}" -eq "push") {
+            $tag = "${{ github.ref_name }}"
+            if ($tag -ne "v$pkgVersion") {
+              throw "Tag '$tag' does not match package.json version 'v$pkgVersion'."
+            }
+            $version = $pkgVersion
+            $prerelease = $version.Contains("-")
+          } else {
+            $requested = ($env:INPUT_VERSION ?? "").Trim().TrimStart("v")
+            if ($requested) {
+              if ($requested -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+                throw "Invalid version format: '$requested'"
+              }
+              if ($requested -ne $pkgVersion) {
+                npm version $requested --no-git-tag-version
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                git add package.json package-lock.json
+                git commit -m "Release Kaleid $requested"
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                git push origin "HEAD:${{ github.ref_name }}"
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              }
+              $version = $requested
+            } else {
+              $version = $pkgVersion
+            }
+            $tag = "v$version"
+            $existingTag = git tag -l $tag
+            if (-not $existingTag) {
+              git tag $tag
+              git push origin $tag
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            $prerelease = ($env:INPUT_PRERELEASE -eq "true") -or $version.Contains("-")
+          }
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$($prerelease.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved release: version=$version tag=$tag prerelease=$prerelease"
+
+      - name: Cache native runtime downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            artifacts/comic-downloads
+            artifacts/video-downloads
+          key: runtime-downloads-win-x64-${{ hashFiles('scripts/comic-runtime.json', 'scripts/video-runtime.json') }}
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-x64-${{ hashFiles('native/video-host/VideoHost.csproj') }}
+          restore-keys: |
+            nuget-win-x64-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows installer and updater metadata
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist
+
+      - name: Verify release artifacts
+        run: |
+          $version = "${{ steps.meta.outputs.version }}"
+          $required = @(
+            "release/Kaleid-$version-x64-Setup.exe",
+            "release/Kaleid-$version-x64-Setup.exe.blockmap",
+            "release/latest.yml",
+            "artifacts/Kaleid-Source.zip",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md"
+          )
+          foreach ($file in $required) {
+            if (-not (Test-Path $file)) {
+              throw "Missing release artifact: $file"
+            }
+            $size = (Get-Item $file).Length
+            Write-Host "Verified $file ($size bytes)"
+          }
+          Get-Content release/latest.yml
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_NOTES: ${{ inputs.notes }}
+        run: |
+          $version = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $prerelease = "${{ steps.meta.outputs.prerelease }}" -eq "true"
+          $assets = @(
+            "release/Kaleid-$version-x64-Setup.exe",
+            "release/Kaleid-$version-x64-Setup.exe.blockmap",
+            "artifacts/Kaleid-Source.zip",
+            "release/latest.yml",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md"
+          )
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            $ghArgs = @("release", "create", $tag) + $assets + @("--title", "Kaleid $version")
+            if ($prerelease) {
+              $ghArgs += "--prerelease"
+            }
+            $customNotes = ($env:INPUT_NOTES ?? "").Trim()
+            if ($customNotes) {
+              $ghArgs += @("--notes", $customNotes)
+            } else {
+              $ghArgs += "--generate-notes"
+            }
+            & gh @ghArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

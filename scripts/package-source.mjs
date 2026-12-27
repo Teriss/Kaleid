@@ -2,16 +2,26 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { zipSync } from "fflate";
 const files = {};
-async function collect(target) {
-  const stat = await fs.stat(target);
+async function collect(target, optional = false) {
+  let stat;
+  try {
+    stat = await fs.stat(target);
+  } catch (error) {
+    if (optional && error?.code === "ENOENT") return;
+    throw error;
+  }
   if (stat.isDirectory()) {
     for (const entry of await fs.readdir(target))
-      await collect(path.join(target, entry));
+      await collect(path.join(target, entry), optional);
   } else
     files[target.replaceAll("\\", "/")] = new Uint8Array(
       await fs.readFile(target),
     );
 }
+const optionalEntries = new Set([
+  "tests/unit/comicTagTranslations.test.ts",
+  "scripts/test-navigation.mjs",
+]);
 for (const name of [
   ".gitattributes",
   "src",
@@ -54,7 +64,7 @@ for (const name of [
   "LICENSE",
   "THIRD_PARTY_NOTICES.md",
 ])
-  await collect(name);
+  await collect(name, optionalEntries.has(name));
 await fs.mkdir("artifacts", { recursive: true });
 await fs.writeFile("artifacts/Kaleid-Source.zip", zipSync(files, { level: 6 }));
 console.log(`Source archive created: ${Object.keys(files).length} files`);
