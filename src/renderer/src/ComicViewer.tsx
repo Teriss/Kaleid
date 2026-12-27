@@ -20,6 +20,8 @@ import type {
   Progress,
 } from "../../shared/types";
 import {
+  clampComicPan,
+  comicPanBounds,
   comicPreferences,
   comicPageSize,
   comicSpreads,
@@ -186,6 +188,8 @@ export default function ComicViewer({
     oy: number;
     moved: boolean;
   } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const suppressClickUntil = useRef(0);
   const wheelAt = useRef(0),
     restoring = useRef(false),
     scrollFrame = useRef(0);
@@ -342,6 +346,31 @@ export default function ComicViewer({
       spreads.findIndex((s) => s.includes(page)),
     ),
     spread = spreads[spreadIndex] ?? [];
+  const spreadDimensions = useMemo(
+    () =>
+      spread.map((index) =>
+        comicPageSize(pages[index], size, prefs.fit, spread.length),
+      ),
+    [spread, pages, size.width, size.height, prefs.fit],
+  );
+  const panBounds = useMemo(() => {
+    const width = spreadDimensions.reduce((sum, item) => sum + item.width, 0);
+    const height = Math.max(0, ...spreadDimensions.map((item) => item.height));
+    return comicPanBounds({ width, height }, size, zoom);
+  }, [spreadDimensions, size.width, size.height, zoom]);
+  const effectivePan = useMemo(
+    () => clampComicPan(pan, panBounds),
+    [pan.x, pan.y, panBounds],
+  );
+  useEffect(() => {
+    if (effectivePan.x !== pan.x || effectivePan.y !== pan.y) {
+      setPan(effectivePan);
+    }
+    if (!panBounds.canPan && drag.current) {
+      drag.current = null;
+      setDragging(false);
+    }
+  }, [effectivePan.x, effectivePan.y, pan.x, pan.y, panBounds.canPan]);
   const windowRange = comicWindow(offsets, scrollTop, size.height);
   const chapterIndex =
     context?.chapters.findIndex((c) => c.id === item.id) ?? -1;
@@ -363,6 +392,7 @@ export default function ComicViewer({
       hideTimer.current = setTimeout(() => setTools(false), 3000);
   }
   function toggleToolsAtCenter(event: MouseEvent<HTMLDivElement>) {
+    if (performance.now() < suppressClickUntil.current) return;
     if ((event.target as HTMLElement).closest("button, a, input, select"))
       return;
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -402,6 +432,7 @@ export default function ComicViewer({
     if (!pages.length) return;
     index = Math.max(0, Math.min(pages.length - 1, index));
     setPage(index);
+    setPan({ x: 0, y: 0 });
     remember(index, offset);
     if (scroll.current && prefs.mode === "scroll") {
       scroll.current.scrollTop =
@@ -448,7 +479,7 @@ export default function ComicViewer({
     }
   }
   function move(direction: number) {
-    if (loading || error || !pages.length || zoom !== 1) return;
+    if (loading || error || !pages.length) return;
     setNotice("");
     if (prefs.mode === "scroll") {
       scroll.current?.scrollBy({
@@ -524,6 +555,24 @@ export default function ComicViewer({
         event.preventDefault();
         const paged =
           viewport.current?.querySelector<HTMLDivElement>(".comic-paged");
+        if (
+          prefs.mode !== "scroll" &&
+          !["ArrowLeft", "ArrowRight"].includes(event.key) &&
+          panBounds.canPanY &&
+          ((direction > 0 && effectivePan.y > -panBounds.maxY + 1) ||
+            (direction < 0 && effectivePan.y < panBounds.maxY - 1))
+        ) {
+          setPan(
+            clampComicPan(
+              {
+                x: effectivePan.x,
+                y: effectivePan.y - direction * size.height * 0.85,
+              },
+              panBounds,
+            ),
+          );
+          return;
+        }
         if (
           prefs.mode !== "scroll" &&
           !["ArrowLeft", "ArrowRight"].includes(event.key) &&
@@ -618,7 +667,6 @@ export default function ComicViewer({
         );
         return;
       }
-      if (zoom !== 1) return;
       if (prefs.mode === "scroll") {
         const el = scroll.current;
         if (
@@ -632,19 +680,33 @@ export default function ComicViewer({
         }
         return;
       }
-      if (
-        performance.now() - wheelAt.current > 200 &&
-        Math.abs(event.deltaY) > 2
-      ) {
-        const paged = element.querySelector<HTMLDivElement>(".comic-paged");
-        if (
-          paged &&
-          paged.scrollHeight > paged.clientHeight + 1 &&
-          ((event.deltaY > 0 &&
-            paged.scrollTop + paged.clientHeight < paged.scrollHeight - 1) ||
-            (event.deltaY < 0 && paged.scrollTop > 1))
-        )
+      if (Math.abs(event.deltaY) <= 2) return;
+      if (panBounds.canPanY) {
+        const canPanDirection =
+          (event.deltaY > 0 && effectivePan.y > -panBounds.maxY + 1) ||
+          (event.deltaY < 0 && effectivePan.y < panBounds.maxY - 1);
+        if (canPanDirection) {
+          event.preventDefault();
+          wheelAt.current = performance.now();
+          setPan(
+            clampComicPan(
+              { x: effectivePan.x, y: effectivePan.y - event.deltaY },
+              panBounds,
+            ),
+          );
           return;
+        }
+      }
+      const paged = element.querySelector<HTMLDivElement>(".comic-paged");
+      if (
+        paged &&
+        paged.scrollHeight > paged.clientHeight + 1 &&
+        ((event.deltaY > 0 &&
+          paged.scrollTop + paged.clientHeight < paged.scrollHeight - 1) ||
+          (event.deltaY < 0 && paged.scrollTop > 1))
+      )
+        return;
+      if (performance.now() - wheelAt.current > 200) {
         wheelAt.current = performance.now();
         event.preventDefault();
         move(event.deltaY > 0 ? 1 : -1);
@@ -778,7 +840,7 @@ export default function ComicViewer({
           </div>
         ) : (
           <div
-            className="comic-paged"
+            className={`comic-paged${panBounds.canPan ? " can-pan" : ""}${dragging ? " is-dragging" : ""}`}
             onDoubleClick={(event) => {
               if (!(event.target as HTMLElement).closest("button")) {
                 setZoom((z) => (z === 1 ? 2 : 1));
@@ -787,7 +849,7 @@ export default function ComicViewer({
             }}
             onPointerDown={(e) => {
               if (
-                zoom === 1 ||
+                !panBounds.canPan ||
                 e.button !== 0 ||
                 (e.target as HTMLElement).closest("button")
               )
@@ -795,39 +857,43 @@ export default function ComicViewer({
               drag.current = {
                 x: e.clientX,
                 y: e.clientY,
-                ox: pan.x,
-                oy: pan.y,
+                ox: effectivePan.x,
+                oy: effectivePan.y,
                 moved: false,
               };
+              setDragging(true);
               e.currentTarget.setPointerCapture(e.pointerId);
             }}
             onPointerMove={(e) => {
               const d = drag.current;
               if (!d) return;
-              d.moved = true;
-              setPan({ x: d.ox + e.clientX - d.x, y: d.oy + e.clientY - d.y });
+              const dx = e.clientX - d.x;
+              const dy = e.clientY - d.y;
+              if (!d.moved && Math.hypot(dx, dy) > 4) d.moved = true;
+              setPan(
+                clampComicPan({ x: d.ox + dx, y: d.oy + dy }, panBounds),
+              );
             }}
             onPointerUp={() => {
+              if (drag.current?.moved)
+                suppressClickUntil.current = performance.now() + 250;
               drag.current = null;
+              setDragging(false);
             }}
             onPointerCancel={() => {
               drag.current = null;
+              setDragging(false);
             }}
           >
             <div
               className={`comic-canvas ${prefs.rtl ? "rtl" : ""}`}
               style={{
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                transform: `translate(${effectivePan.x}px, ${effectivePan.y}px) scale(${zoom})`,
               }}
             >
-              {spread.map((index) => {
+              {spread.map((index, spreadPosition) => {
                 const p = pages[index];
-                const dimensions = comicPageSize(
-                  p,
-                  size,
-                  prefs.fit,
-                  spread.length,
-                );
+                const dimensions = spreadDimensions[spreadPosition];
                 return (
                   <div
                     key={p.id}
@@ -847,7 +913,7 @@ export default function ComicViewer({
         {!loading &&
           pages.length > 0 &&
           prefs.mode !== "scroll" &&
-          zoom === 1 && (
+          !panBounds.canPan && (
             <>
               <button
                 className="comic-page-zone left"

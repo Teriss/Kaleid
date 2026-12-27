@@ -16,6 +16,51 @@ export interface ComicInfo {
   summary?: string;
   coverIndex?: number;
 }
+export interface ComicPanBounds {
+  maxX: number;
+  maxY: number;
+  canPanX: boolean;
+  canPanY: boolean;
+  canPan: boolean;
+}
+/**
+ * Computes allowed pan offsets for a centered spread scaled by `zoom`.
+ * Dragging is only allowed when zoomed in (`zoom > 1`) AND the scaled content
+ * exceeds the viewport along that axis; otherwise that axis stays centered at 0.
+ */
+export function comicPanBounds(
+  content: { width: number; height: number },
+  viewport: { width: number; height: number },
+  zoom = 1,
+): ComicPanBounds {
+  if (zoom <= 1) {
+    return { maxX: 0, maxY: 0, canPanX: false, canPanY: false, canPan: false };
+  }
+  const maxX = Math.max(0, (content.width * zoom - viewport.width) / 2);
+  const maxY = Math.max(0, (content.height * zoom - viewport.height) / 2);
+  const canPanX = maxX > 0.5;
+  const canPanY = maxY > 0.5;
+  return {
+    maxX: canPanX ? maxX : 0,
+    maxY: canPanY ? maxY : 0,
+    canPanX,
+    canPanY,
+    canPan: canPanX || canPanY,
+  };
+}
+export function clampComicPan(
+  pan: { x: number; y: number },
+  bounds: ComicPanBounds,
+): { x: number; y: number } {
+  return {
+    x: bounds.canPanX
+      ? Math.max(-bounds.maxX, Math.min(bounds.maxX, pan.x))
+      : 0,
+    y: bounds.canPanY
+      ? Math.max(-bounds.maxY, Math.min(bounds.maxY, pan.y))
+      : 0,
+  };
+}
 /** Shared by scroll placeholders, scroll offsets and the displayed image. */
 export function comicPageSize(
   page: Pick<ComicPage, "width" | "height">,

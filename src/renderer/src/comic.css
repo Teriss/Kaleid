@@ -101,6 +101,12 @@
   justify-content: safe center;
   touch-action: none;
 }
+.comic-paged.can-pan {
+  cursor: grab;
+}
+.comic-paged.is-dragging {
+  cursor: grabbing;
+}
 .comic-canvas {
   display: flex;
   flex: none;
