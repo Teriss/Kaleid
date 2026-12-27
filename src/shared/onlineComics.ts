@@ -143,11 +143,21 @@ export interface ComicThumbnailPage {
   thumbnails: string[];
   next: string | null;
 }
+export interface ComicPageSeek {
+  kind: "seek" | "jump";
+  value: string;
+}
+export interface ComicPageLoadOptions {
+  cursorOnly?: boolean;
+  seek?: ComicPageSeek;
+}
 export interface ComicSearchPage {
   comics: OnlineComic[];
   maxPage?: number;
   next?: string | null;
   sections?: { title: string; comics: OnlineComic[] }[];
+  cursorBased?: boolean;
+  seekable?: boolean;
 }
 export interface ComicDownloadTask extends OnlineChapterRef {
   id: string;
@@ -191,12 +201,14 @@ export interface OnlineComicsAPI {
     options: unknown[],
     page: number,
     next?: string | null,
+    extra?: ComicPageLoadOptions,
   ): Promise<ComicSearchPage>;
   explore(
     id: string,
     index: number,
     page: number,
     next?: string | null,
+    extra?: ComicPageLoadOptions,
   ): Promise<ComicSearchPage>;
   category(
     id: string,

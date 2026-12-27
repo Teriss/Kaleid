@@ -226,6 +226,37 @@ export class SourceRuntime {
     // shared-domain cookies instead, and retain ExHentai-specific cookies.
     await this.evaluate(`(() => {
       if (__source.key !== 'ehentai') return;
+      const normalizeEhentaiUrl = function(rawUrl, inlineSet, seek) {
+        let target = String(rawUrl || this.baseUrl);
+        if (target.indexOf('://') < 0) {
+          const base = String(this.baseUrl || '').endsWith('/')
+            ? String(this.baseUrl).slice(0, -1)
+            : String(this.baseUrl || '');
+          target = base + (target.startsWith('/') ? target : '/' + target);
+        }
+        const hashIndex = target.indexOf('#');
+        const fragment = hashIndex < 0 ? '' : target.slice(hashIndex);
+        const request = hashIndex < 0 ? target : target.slice(0, hashIndex);
+        const host = request.split('/')[2]?.split(':')[0]?.toLowerCase();
+        if (host === 'e-hentai.org' || host === 'exhentai.org') {
+          const queryIndex = request.indexOf('?');
+          const path = queryIndex < 0 ? request : request.slice(0, queryIndex);
+          const query = queryIndex < 0 ? '' : request.slice(queryIndex + 1);
+          const drop = seek
+            ? (seek.kind === 'seek'
+                ? new Set(['next', 'prev', 'jump', 'seek', 'inline_set'])
+                : new Set(['jump', 'seek', 'inline_set']))
+            : new Set(['inline_set']);
+          const params = query.split('&').filter(Boolean)
+            .filter((param) => !drop.has(param.split('=', 1)[0].toLowerCase()));
+          if (seek && seek.kind && seek.value) {
+            params.push(seek.kind + '=' + encodeURIComponent(String(seek.value)));
+          }
+          if (inlineSet) params.push('inline_set=' + inlineSet);
+          target = path + '?' + params.join('&') + fragment;
+        }
+        return target;
+      };
       // The list layout preference belongs to the requesting browser session.
       // The app's isolated source session can receive Minimal/Compact markup
       // even when the user's regular browser is set to Extended. The E-Hentai
@@ -234,29 +265,66 @@ export class SourceRuntime {
       if (typeof __source.getGalleries === 'function') {
         const getGalleries = __source.getGalleries.bind(__source);
         __source.getGalleries = async function(url, ...args) {
-          let target = String(url || this.baseUrl);
-          if (target.indexOf('://') < 0) {
-            const base = String(this.baseUrl || '').endsWith('/')
-              ? String(this.baseUrl).slice(0, -1)
-              : String(this.baseUrl || '');
-            target = base + (target.startsWith('/') ? target : '/' + target);
-          }
-          const hashIndex = target.indexOf('#');
-          const fragment = hashIndex < 0 ? '' : target.slice(hashIndex);
-          const request = hashIndex < 0 ? target : target.slice(0, hashIndex);
-          const host = request.split('/')[2]?.split(':')[0]?.toLowerCase();
-          if (host === 'e-hentai.org' || host === 'exhentai.org') {
-            const queryIndex = request.indexOf('?');
-            const path = queryIndex < 0 ? request : request.slice(0, queryIndex);
-            const query = queryIndex < 0 ? '' : request.slice(queryIndex + 1);
-            const params = query.split('&').filter(Boolean)
-              .filter((param) => param.split('=', 1)[0].toLowerCase() !== 'inline_set');
-            params.push('inline_set=dm_e');
-            target = path + '?' + params.join('&') + fragment;
-          }
+          const pendingSeek = this.__pendingSeek || null;
+          this.__pendingSeek = null;
+          const target = normalizeEhentaiUrl.call(this, url, 'dm_e', pendingSeek);
           return getGalleries(target, ...args);
         };
       }
+      __source.__ehentaiWithSeek = async function(seek, methodPath, args) {
+        const parts = String(methodPath || '').split('.');
+        let owner = this;
+        for (const key of parts.slice(0, -1)) owner = owner?.[key];
+        const fn = owner?.[parts[parts.length - 1]];
+        if (typeof fn !== 'function') throw new Error('源不支持 ' + methodPath);
+        this.__pendingSeek = seek || null;
+        try {
+          return await fn.apply(owner, args || []);
+        } finally {
+          this.__pendingSeek = null;
+        }
+      };
+      __source.__ehentaiExploreSeek = async function(index, next, seek) {
+        const tab = this.explore?.[index];
+        if (!tab || typeof tab.loadNext !== 'function')
+          throw new Error('源不支持该探索栏目的跳转定位');
+        this.__pendingSeek = seek || null;
+        try {
+          return await tab.loadNext(next ?? null);
+        } finally {
+          this.__pendingSeek = null;
+        }
+      };
+      // Lightweight cursor-only step for intermediate pages during cursor jumps:
+      // requests Minimal markup and extracts only a#dnext without Cheerio DOM
+      // parsing or building 25 gallery objects.
+      __source.__ehentaiAdvanceCursor = async function(url) {
+        const target = normalizeEhentaiUrl.call(this, url, 'dm_m', null);
+        let res;
+        try {
+          res = await Network.get(target, {});
+        } catch (e) {
+          if (String(e).toLowerCase().includes('redirect') && typeof this.onLoadFailed === 'function') {
+            await this.onLoadFailed();
+          }
+          throw e;
+        }
+        if (res.status !== 200) throw 'Invalid status code: ' + res.status;
+        if (!res.body || res.body.trim().length === 0) {
+          if (typeof this.onLoadFailed === 'function') await this.onLoadFailed();
+          throw 'Failed to load page';
+        }
+        if (res.body[0] !== '<') {
+          if (res.body.includes('IP')) throw 'Your IP address has been banned';
+          throw 'Failed to load page';
+        }
+        const anchor = /<a\\b[^>]*\\bid=["']dnext["'][^>]*>/i.exec(res.body);
+        const href = anchor ? /\\bhref=["']([^"']+)["']/i.exec(anchor[0])?.[1] : null;
+        return {
+          comics: [],
+          next: href ? href.replace(/&amp;/gi, '&').trim() || null : null,
+        };
+      };
       const webLogin = __source.account?.loginWithWebview;
       if (webLogin && typeof webLogin.onLoginSuccess === 'function') {
         const original = webLogin.onLoginSuccess;

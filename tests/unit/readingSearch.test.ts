@@ -297,6 +297,109 @@ describe("共用漫画和小说搜索控制器", () => {
     expect(state.busy).toBe(false);
     expect(state.cards).toEqual([{ id: "11" }]);
   });
+  it("游标跳页超出单次跨页上限时直接提示而不发起大量顺序请求", async () => {
+    const calls: number[] = [];
+    let state = emptyReadingSearchPage<{ id: string }, Info>();
+    const run = (page: number, operation: ReadingLoadOperation = "jump") =>
+      loadReadingSearchPage({
+        previous: state,
+        number: page,
+        operation,
+        cursorBased: true,
+        seekable: true,
+        fetchPage: async (p) => {
+          calls.push(p);
+          return { items: [{ id: String(p) }], next: `cursor-${p + 1}` };
+        },
+        unpack: (info) => info,
+        identity: (item) => item.id,
+        current: () => true,
+        update: (patch) => {
+          state = { ...state, ...patch };
+        },
+      });
+    await run(1, "replace");
+    await run(210, "jump");
+    expect(calls).toEqual([1]);
+    expect(state.jumpError).toContain("单次最多向后定位 10 页");
+    expect(state.jumpError).toContain("日期/时间偏移");
+    expect(state.cards).toEqual([{ id: "1" }]);
+  });
+  it("游标跳页使用轻量 fetchCursor 推进中间页并汇报进度，向前扩展按需补拉", async () => {
+    const fullCalls: number[] = [];
+    const cursorCalls: [number, string | null | undefined][] = [];
+    const progressLog: { current: number; target: number }[] = [];
+    let state = emptyReadingSearchPage<{ id: string }, Info>();
+    const run = (page: number, operation: ReadingLoadOperation = "jump") =>
+      loadReadingSearchPage({
+        previous: state,
+        number: page,
+        operation,
+        cursorBased: true,
+        fetchPage: async (p, cursor) => {
+          fullCalls.push(p);
+          expect(cursor).toBe(p === 1 ? null : `cursor-${p}`);
+          return { items: [{ id: String(p) }], next: `cursor-${p + 1}` };
+        },
+        fetchCursor: async (p, cursor) => {
+          cursorCalls.push([p, cursor]);
+          return { next: `cursor-${p + 1}` };
+        },
+        unpack: (info) => info,
+        identity: (item) => item.id,
+        current: () => true,
+        update: (patch) => {
+          if (patch.locatingProgress) progressLog.push(patch.locatingProgress);
+          state = { ...state, ...patch };
+        },
+      });
+    await run(1, "replace");
+    await run(5, "jump");
+    expect(fullCalls).toEqual([1, 5]);
+    expect(cursorCalls).toEqual([
+      [2, "cursor-2"],
+      [3, "cursor-3"],
+      [4, "cursor-4"],
+    ]);
+    expect(progressLog).toEqual([
+      { current: 2, target: 5 },
+      { current: 3, target: 5 },
+      { current: 4, target: 5 },
+      { current: 5, target: 5 },
+    ]);
+    expect(state.locatingProgress).toBeUndefined();
+    expect(state.cards).toEqual([{ id: "5" }]);
+    // Scrolling up to page 4 uses the already-cached cursor-4 in one full fetch.
+    await run(4, "prepend");
+    expect(fullCalls).toEqual([1, 5, 4]);
+    expect(state.cards.map((item) => item.id)).toEqual(["4", "5"]);
+  });
+  it("支持页码直跳的源即使总页数未知也可以单次请求直跳靠后页", async () => {
+    const calls: number[] = [];
+    let state = emptyReadingSearchPage<{ id: string }, Info>();
+    const run = (page: number, operation: ReadingLoadOperation = "jump") =>
+      loadReadingSearchPage({
+        previous: state,
+        number: page,
+        operation,
+        cursorBased: false,
+        fetchPage: async (p) => {
+          calls.push(p);
+          return { items: [{ id: String(p) }] };
+        },
+        unpack: (info) => info,
+        identity: (item) => item.id,
+        current: () => true,
+        update: (patch) => {
+          state = { ...state, ...patch };
+        },
+      });
+    await run(1, "replace");
+    await run(210, "jump");
+    expect(calls).toEqual([1, 210]);
+    expect(state.cards).toEqual([{ id: "210" }]);
+    expect(state.jumpError).toBe("");
+  });
   it("聚合搜索部分失败仍发布其他源结果，取消后不继续调度", async () => {
     const success: number[] = [],
       errors: number[] = [];

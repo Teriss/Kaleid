@@ -24,6 +24,8 @@ import {
   type OnlineComic,
   type OnlineComicDetails,
   type ComicTagTarget,
+  type ComicPageLoadOptions,
+  type ComicPageSeek,
   type ComicSearchPage,
   type ComicThumbnailPage,
   type ComicDownloadTask,
@@ -1477,23 +1479,59 @@ export class OnlineComicService implements Omit<
     );
     return entry.result;
   }
+  private validateSeek(seek?: ComicPageSeek): ComicPageSeek | undefined {
+    if (!seek) return undefined;
+    if (
+      (seek.kind !== "seek" && seek.kind !== "jump") ||
+      typeof seek.value !== "string" ||
+      seek.value.length === 0 ||
+      seek.value.length > 32 ||
+      !/^[0-9a-zA-Z-]+$/.test(seek.value)
+    )
+      throw new Error("无效定位参数");
+    return { kind: seek.kind, value: seek.value };
+  }
   private async paged(
     id: string,
     base: string,
     args: any[],
     page: number,
     next?: string | null,
+    extra?: ComicPageLoadOptions,
   ) {
     if (!Number.isSafeInteger(page) || page < 1 || page > 100000)
       throw new Error("无效页码");
     const s = await this.ready(id);
     const numbered = await this.rpc(s, "has", `${base}.load`);
+    const cursorBased = !numbered;
+    const seekable = cursorBased && base === "search" && s.meta.key === "ehentai";
+    const seek = this.validateSeek(extra?.seek);
+    if (cursorBased && extra?.cursorOnly && next && s.meta.key === "ehentai") {
+      const raw = await this.rpc(s, "call", "__ehentaiAdvanceCursor", [next]);
+      return {
+        comics: [],
+        sections: [],
+        next: raw?.next ?? null,
+        cursorBased: true,
+        seekable,
+      };
+    }
+    if (seek) {
+      if (!seekable) throw new Error("当前漫画源不支持按日期或时间偏移定位");
+      const raw = await this.rpc(s, "call", "__ehentaiWithSeek", [
+        seek,
+        `${base}.loadNext`,
+        [...args, seek.kind === "jump" ? (next ?? null) : null],
+      ]);
+      return await this.page(id, raw, { cursorBased: true, seekable: true });
+    }
     return await this.page(
       id,
       await this.rpc(s, "call", `${base}.${numbered ? "load" : "loadNext"}`, [
         ...args,
         numbered ? page : (next ?? null),
       ]),
+      { cursorBased, seekable },
     );
   }
   search = async (
@@ -1502,6 +1540,7 @@ export class OnlineComicService implements Omit<
     options: unknown[],
     page: number,
     next?: string | null,
+    extra?: ComicPageLoadOptions,
   ) =>
     this.paged(
       id,
@@ -1509,12 +1548,14 @@ export class OnlineComicService implements Omit<
       [String(keyword).slice(0, 4096), options],
       page,
       next,
+      extra,
     );
   explore = async (
     id: string,
     index: number,
     page: number,
     next?: string | null,
+    extra?: ComicPageLoadOptions,
   ) => {
     const s = await this.ready(id);
     if (!Number.isInteger(index) || !s.meta.explore[index])
@@ -1525,6 +1566,32 @@ export class OnlineComicService implements Omit<
       "evaluate",
       `typeof __source.explore[${index}].load==='function'`,
     );
+    const cursorBased =
+      !numbered && type !== "mixed" && type !== "singlePageWithMultiPart";
+    const seekable =
+      cursorBased &&
+      s.meta.key === "ehentai" &&
+      String(s.meta.explore[index].title || "").toLowerCase() !== "eh popular";
+    const seek = this.validateSeek(extra?.seek);
+    if (cursorBased && extra?.cursorOnly && next && s.meta.key === "ehentai") {
+      const raw = await this.rpc(s, "call", "__ehentaiAdvanceCursor", [next]);
+      return {
+        comics: [],
+        sections: [],
+        next: raw?.next ?? null,
+        cursorBased: true,
+        seekable,
+      };
+    }
+    if (seek) {
+      if (!seekable) throw new Error("当前栏目不支持按日期或时间偏移定位");
+      const raw = await this.rpc(s, "call", "__ehentaiExploreSeek", [
+        index,
+        seek.kind === "jump" ? (next ?? null) : null,
+        seek,
+      ]);
+      return await this.page(id, raw, { cursorBased: true, seekable: true });
+    }
     const argument =
       type === "singlePageWithMultiPart"
         ? null
@@ -1540,9 +1607,10 @@ export class OnlineComicService implements Omit<
         "evaluate",
         `__source.explore[${index}].${numbered ? "load" : "loadNext"}(${JSON.stringify(argument)})`,
       ),
+      { cursorBased, seekable },
     );
     return type === "singlePageWithMultiPart"
-      ? { ...result, maxPage: 1, next: null }
+      ? { ...result, maxPage: 1, next: null, cursorBased: false, seekable: false }
       : result;
   };
   category = async (
@@ -1581,6 +1649,7 @@ export class OnlineComicService implements Omit<
           : "categoryComics.ranking.loadWithNext",
         [option, numbered ? page : (next ?? null)],
       ),
+      { cursorBased: !numbered, seekable: false },
     );
   };
   private assetURL(asset: Asset) {
@@ -1626,7 +1695,11 @@ export class OnlineComicService implements Omit<
       this.store.set("favoriteId", comicKey(comic), raw.favoriteId);
     return comic;
   }
-  private async page(id: string, raw: any): Promise<ComicSearchPage> {
+  private async page(
+    id: string,
+    raw: any,
+    meta?: { cursorBased?: boolean; seekable?: boolean },
+  ): Promise<ComicSearchPage> {
     const source = this.sourcesMap.get(id);
     const sections = comicSections(raw).map((section) => ({
       ...section,
@@ -1645,6 +1718,10 @@ export class OnlineComicService implements Omit<
       sections,
       maxPage: raw?.maxPage,
       next: raw?.next,
+      ...(meta?.cursorBased !== undefined
+        ? { cursorBased: meta.cursorBased }
+        : {}),
+      ...(meta?.seekable !== undefined ? { seekable: meta.seekable } : {}),
     };
   }
   private thumbnailURLs(ref: OnlineComicRef, urls: unknown): string[] {

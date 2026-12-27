@@ -2,6 +2,7 @@
 export type ReadingResultLayout = "grid" | "archiveShelf" | "carousel";
 export type ReadingResultMode = "pagination" | "waterfall";
 export type ReadingLoadOperation = "replace" | "jump" | "prepend" | "append";
+export const MAX_CURSOR_JUMP_STEPS = 10;
 export function normalizeReadingSearchTerms(value: unknown) {
   if (!Array.isArray(value)) return [];
   return value
@@ -71,6 +72,8 @@ export interface ReadingSearchPage<T, I> {
   jumpError: string;
   failedPage?: number;
   loadingOperation?: ReadingLoadOperation;
+  locatingProgress?: { current: number; target: number };
+  activeSeek?: string;
   change?: { serial: number; kind: ReadingLoadOperation; targetId?: string };
 }
 export function emptyReadingSearchPage<T, I>(
@@ -123,7 +126,10 @@ export async function loadReadingSearchPage<T, I>({
   append = false,
   operation = append ? "append" : "replace",
   cursorBased = true,
+  maxCursorSteps = MAX_CURSOR_JUMP_STEPS,
+  seekable = false,
   fetchPage,
+  fetchCursor,
   unpack,
   identity,
   current,
@@ -135,7 +141,13 @@ export async function loadReadingSearchPage<T, I>({
   append?: boolean;
   operation?: ReadingLoadOperation;
   cursorBased?: boolean;
+  maxCursorSteps?: number;
+  seekable?: boolean;
   fetchPage(page: number, cursor?: string | null): Promise<I>;
+  fetchCursor?(
+    page: number,
+    cursor?: string | null,
+  ): Promise<{ next?: string | null; maxPage?: number }>;
   unpack(info: I): { items: T[]; next?: string | null; maxPage?: number };
   identity(item: T): string;
   current(): boolean;
@@ -171,6 +183,7 @@ export async function loadReadingSearchPage<T, I>({
     busy: true,
     error: "",
     loadingOperation: operation,
+    locatingProgress: undefined,
     ...(operation === "jump"
       ? { jumpError: "" }
       : before
@@ -187,28 +200,60 @@ export async function loadReadingSearchPage<T, I>({
       cursors[number - 1] === undefined &&
       maxPage == null
     ) {
+      const furthestKnown = Math.max(0, cursors.length - 1);
+      const stepsNeeded = number - furthestKnown;
+      if (maxCursorSteps > 0 && stepsNeeded > maxCursorSteps) {
+        const limitPage = furthestKnown + maxCursorSteps;
+        throw new Error(
+          seekable
+            ? `该源采用游标分页，不支持按页码直接跳转过远（单次最多向后定位 ${maxCursorSteps} 页，当前最远可跳至第 ${limitPage} 页）；可使用日期/时间偏移（如 2024-06 或 3m）直接定位更早结果`
+            : `该源采用游标分页，不支持按页码直接跳转过远（单次最多向后定位 ${maxCursorSteps} 页，当前最远可跳至第 ${limitPage} 页）`,
+        );
+      }
       for (let page = Math.max(1, cursors.length); page < number; page++) {
         if (!current()) return;
         if (page > 1 && cursors[page - 1] == null)
           throw new Error(`该源最多只能访问第 ${page - 1} 页`);
-        const info =
-          pages[page]?.info ?? (await fetchPage(page, cursors[page - 1]));
-        if (!current()) return;
-        const intermediate = unpack(info);
-        pages[page] = { items: pageItems(intermediate.items), info };
-        maxPage = intermediate.maxPage ?? maxPage;
+        update({
+          locatingProgress: { current: page, target: number },
+          cursors: [...cursors],
+          pages: { ...pages },
+          maxPage,
+        });
+        let intermediateNext: string | null | undefined;
+        let intermediateMaxPage: number | undefined;
+        if (pages[page]) {
+          const cached = unpack(pages[page].info);
+          intermediateNext = cached.next;
+          intermediateMaxPage = cached.maxPage;
+        } else if (fetchCursor && page > 1 && cursors[page - 1]) {
+          const step = await fetchCursor(page, cursors[page - 1]);
+          if (!current()) return;
+          intermediateNext = step.next;
+          intermediateMaxPage = step.maxPage;
+        } else {
+          const info = await fetchPage(page, cursors[page - 1]);
+          if (!current()) return;
+          const intermediate = unpack(info);
+          pages[page] = { items: pageItems(intermediate.items), info };
+          intermediateNext = intermediate.next;
+          intermediateMaxPage = intermediate.maxPage;
+        }
+        maxPage = intermediateMaxPage ?? maxPage;
         if (maxPage != null && number > maxPage)
           throw new Error(`该源最多只能访问第 ${maxPage} 页`);
-        cursors[page] = intermediate.next ?? null;
+        cursors[page] = intermediateNext ?? null;
         if (
           page < number - 1 &&
-          intermediate.next == null &&
-          intermediate.maxPage == null
+          intermediateNext == null &&
+          intermediateMaxPage == null
         ) {
           maxPage = page;
           throw new Error(`该源最多只能访问第 ${page} 页`);
         }
       }
+      if (!current()) return;
+      update({ locatingProgress: { current: number, target: number } });
     }
     if (
       !pages[number] &&
@@ -270,6 +315,7 @@ export async function loadReadingSearchPage<T, I>({
       jumpError: "",
       failedPage: undefined,
       loadingOperation: undefined,
+      locatingProgress: undefined,
       autoLoadPaused: before ? previous.afterPaused : noNewItems,
       ...(!adjoining
         ? {
@@ -302,6 +348,7 @@ export async function loadReadingSearchPage<T, I>({
         busy: false,
         error: formatError(error),
         loadingOperation: undefined,
+        locatingProgress: undefined,
         autoLoadPaused: before ? previous.afterPaused : true,
         ...(operation === "jump"
           ? { jumpError: formatError(error), failedPage: number }

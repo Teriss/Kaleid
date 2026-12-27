@@ -376,6 +376,91 @@ export function ReadingResultControls({
   );
 }
 
+export interface ReadingSeekControls {
+  activeSeek?: string;
+  busy: boolean;
+  onSeek(input: string): void;
+  onReset?(): void;
+  error?: string;
+}
+
+const SEEK_PRESETS = [
+  { label: "1月前", value: "1m" },
+  { label: "3月前", value: "3m" },
+  { label: "1年前", value: "1y" },
+] as const;
+
+export function ReadingSeekBar({
+  activeSeek,
+  busy,
+  onSeek,
+  onReset,
+  error,
+}: ReadingSeekControls) {
+  const [draft, setDraft] = useState("");
+  return (
+    <div className="comic-seek-bar" aria-label="按日期或时间偏移定位">
+      <div className="comic-seek-presets">
+        {SEEK_PRESETS.map((preset) => (
+          <button
+            key={preset.value}
+            type="button"
+            className="text-button comic-seek-preset"
+            disabled={busy}
+            onClick={() => onSeek(preset.value)}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
+      <form
+        className="comic-seek-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSeek(draft);
+        }}
+      >
+        <label>
+          日期/偏移
+          <input
+            type="text"
+            value={draft}
+            placeholder="如 2024-06 / 3m"
+            aria-label="输入日期或时间偏移（例如 2024-06 或 3m）"
+            onChange={(event) => setDraft(event.target.value)}
+          />
+        </label>
+        <button
+          className="button secondary"
+          disabled={busy || !draft.trim()}
+        >
+          定位
+        </button>
+      </form>
+      {activeSeek && (
+        <span className="comic-seek-active">
+          已定位：{activeSeek}
+          {onReset && (
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={onReset}
+            >
+              回到最新
+            </button>
+          )}
+        </span>
+      )}
+      {error && (
+        <span className="comic-seek-error" role="alert" title={error}>
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ReadingPagination({
   page,
   maxPage,
@@ -384,6 +469,10 @@ export function ReadingPagination({
   jump,
   changeJump,
   go,
+  locatingProgress,
+  onCancelJump,
+  jumpError,
+  seek,
 }: {
   page: number;
   maxPage?: number;
@@ -392,52 +481,78 @@ export function ReadingPagination({
   jump?: string;
   changeJump?(value: string): void;
   go(page: number): void;
+  locatingProgress?: { current: number; target: number };
+  onCancelJump?(): void;
+  jumpError?: string;
+  seek?: ReadingSeekControls;
 }) {
   return (
     <footer className="online-pagination">
-      <button
-        className="button secondary"
-        disabled={busy || page <= 1}
-        onClick={() => go(page - 1)}
-      >
-        上一页
-      </button>
-      <span>
-        第 {page} 页{maxPage ? ` / ${maxPage}` : ""}
-      </span>
-      {changeJump && (
-        <form
-          className="comic-page-jump"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const target = Math.max(1, Math.floor(Number(jump) || 1));
-            go(maxPage ? Math.min(target, maxPage) : target);
-          }}
+      <div className="online-pagination-row">
+        <button
+          className="button secondary"
+          disabled={busy || page <= 1}
+          onClick={() => go(page - 1)}
         >
-          <label>
-            跳至
-            <input
-              type="number"
-              min="1"
-              max={maxPage}
-              value={jump || ""}
-              onChange={(event) => changeJump(event.target.value)}
-              aria-label="跳转到搜索结果页"
-            />
-            页
-          </label>
-          <button className="button secondary" disabled={busy || !jump}>
-            跳转
+          上一页
+        </button>
+        <span>
+          第 {page} 页{maxPage ? ` / ${maxPage}` : ""}
+        </span>
+        {changeJump && (
+          <form
+            className="comic-page-jump"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const target = Math.max(1, Math.floor(Number(jump) || 1));
+              go(maxPage ? Math.min(target, maxPage) : target);
+            }}
+          >
+            <label>
+              跳至
+              <input
+                type="number"
+                min="1"
+                max={maxPage}
+                value={jump || ""}
+                onChange={(event) => changeJump(event.target.value)}
+                aria-label="跳转到搜索结果页"
+              />
+              页
+            </label>
+            <button className="button secondary" disabled={!jump}>
+              跳转
+            </button>
+          </form>
+        )}
+        <button
+          className="button secondary"
+          disabled={busy || !hasMore}
+          onClick={() => go(page + 1)}
+        >
+          下一页
+        </button>
+        {busy && locatingProgress && (
+          <span className="comic-locating-progress" role="status">
+            {`正在逐页定位（第 ${locatingProgress.current} / ${locatingProgress.target} 页）…`}
+          </span>
+        )}
+        {busy && locatingProgress && onCancelJump && (
+          <button
+            type="button"
+            className="text-button"
+            onClick={onCancelJump}
+          >
+            取消
           </button>
-        </form>
+        )}
+      </div>
+      {jumpError && (
+        <span className="comic-jump-error" role="alert" title={jumpError}>
+          {jumpError}
+        </span>
       )}
-      <button
-        className="button secondary"
-        disabled={busy || !hasMore}
-        onClick={() => go(page + 1)}
-      >
-        下一页
-      </button>
+      {seek && <ReadingSeekBar {...seek} />}
     </footer>
   );
 }
@@ -450,6 +565,8 @@ type WaterfallState = {
   busy: boolean;
   jumpPage: string;
   loadingOperation?: string;
+  locatingProgress?: { current: number; target: number };
+  activeSeek?: string;
   error: string;
   beforeError: string;
   afterError: string;
@@ -496,64 +613,95 @@ export function ReadingWaterfallControls({
   changeJump,
   go,
   load,
+  onCancelJump,
+  seek,
 }: {
   state: WaterfallState;
   hasMore: boolean;
   changeJump(value: string): void;
   go(page: number): void;
   load(): void;
+  onCancelJump?(): void;
+  seek?: ReadingSeekControls;
 }) {
   const locating = state.loadingOperation === "jump";
+  const showRetry =
+    Boolean(state.jumpError) &&
+    !state.jumpError.includes("单次最多向后定位");
   return (
     <div className="comic-waterfall-status" role="status">
-      <span>{`已加载第 ${state.startPage}–${state.endPage} 页${state.maxPage != null ? ` / ${state.maxPage}` : "（总页数未知）"}，共 ${state.cards.length} 条${!hasMore ? (state.startPage === 1 ? " · 已加载全部结果" : " · 已到末页") : ""}`}</span>
-      {state.busy && <span>{locating ? "正在定位…" : "正在加载…"}</span>}
-      {state.afterError && (
-        <span role="alert" title={state.afterError}>
-          {state.afterError}
-        </span>
-      )}
-      {hasMore && (state.afterError || state.afterPaused) && (
-        <button className="text-button" disabled={state.busy} onClick={load}>
-          {state.afterError ? "重试加载" : "本页无新增结果，继续加载"}
-        </button>
-      )}
-      <form
-        className="comic-page-jump"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const page = Math.max(1, Math.floor(Number(state.jumpPage) || 1));
-          go(state.maxPage ? Math.min(page, state.maxPage) : page);
-        }}
-      >
-        <label>
-          跳至{" "}
-          <input
-            type="number"
-            min="1"
-            max={state.maxPage}
-            value={state.jumpPage}
-            aria-label="跳转到搜索结果页"
-            onChange={(event) => changeJump(event.target.value)}
-          />{" "}
-          页
-        </label>
-        <button className="button secondary" disabled={!state.jumpPage}>
-          跳转
-        </button>
-      </form>
-      {state.jumpError && (
-        <>
-          <span role="alert">{state.jumpError}</span>
+      <div className="comic-waterfall-status-row">
+        <span>{`已加载第 ${state.startPage}–${state.endPage} 页${state.maxPage != null ? ` / ${state.maxPage}` : "（总页数未知）"}，共 ${state.cards.length} 条${!hasMore ? (state.startPage === 1 ? " · 已加载全部结果" : " · 已到末页") : ""}`}</span>
+        {state.busy && (
+          <span>
+            {locating && state.locatingProgress
+              ? `正在逐页定位（第 ${state.locatingProgress.current} / ${state.locatingProgress.target} 页）…`
+              : locating
+                ? "正在定位…"
+                : "正在加载…"}
+          </span>
+        )}
+        {state.busy && locating && onCancelJump && (
           <button
+            type="button"
             className="text-button"
-            disabled={state.busy}
-            onClick={() => go(state.failedPage ?? Number(state.jumpPage))}
+            onClick={onCancelJump}
           >
-            重试定位
+            取消
           </button>
-        </>
+        )}
+        {state.afterError && (
+          <span role="alert" title={state.afterError}>
+            {state.afterError}
+          </span>
+        )}
+        {hasMore && (state.afterError || state.afterPaused) && (
+          <button className="text-button" disabled={state.busy} onClick={load}>
+            {state.afterError ? "重试加载" : "本页无新增结果，继续加载"}
+          </button>
+        )}
+        <form
+          className="comic-page-jump"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const page = Math.max(1, Math.floor(Number(state.jumpPage) || 1));
+            go(state.maxPage ? Math.min(page, state.maxPage) : page);
+          }}
+        >
+          <label>
+            跳至{" "}
+            <input
+              type="number"
+              min="1"
+              max={state.maxPage}
+              value={state.jumpPage}
+              aria-label="跳转到搜索结果页"
+              onChange={(event) => changeJump(event.target.value)}
+            />{" "}
+            页
+          </label>
+          <button className="button secondary" disabled={!state.jumpPage}>
+            跳转
+          </button>
+        </form>
+      </div>
+      {state.jumpError && (
+        <div className="comic-waterfall-error-row">
+          <span className="comic-jump-error" role="alert" title={state.jumpError}>
+            {state.jumpError}
+          </span>
+          {showRetry && (
+            <button
+              className="text-button"
+              disabled={state.busy}
+              onClick={() => go(state.failedPage ?? Number(state.jumpPage))}
+            >
+              重试定位
+            </button>
+          )}
+        </div>
       )}
+      {seek && <ReadingSeekBar {...seek} />}
     </div>
   );
 }

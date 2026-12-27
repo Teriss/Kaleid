@@ -346,9 +346,10 @@
 }
 .comic-waterfall-status {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
-  height: 32px;
+  gap: 8px;
+  min-height: 32px;
   flex-shrink: 0;
   max-width: 100%;
   align-self: center;
@@ -356,13 +357,74 @@
   color: var(--app-muted);
   font-size: 12px;
 }
-.comic-waterfall-status > span {
+.comic-waterfall-status-row,
+.comic-waterfall-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  max-width: 100%;
+}
+.comic-waterfall-status-row > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.comic-waterfall-status > button {
+.comic-waterfall-status-row > button,
+.comic-waterfall-error-row > button {
   flex-shrink: 0;
+}
+.comic-jump-error,
+.comic-seek-error {
+  color: var(--app-danger, #e56b6f);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
+.comic-locating-progress {
+  color: var(--app-muted);
+  font-size: 12px;
+}
+.comic-seek-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+  color: var(--app-muted);
+  font-size: 12px;
+}
+.comic-seek-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.comic-seek-preset {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--app-line);
+  font-size: 12px;
+}
+.comic-seek-form,
+.comic-seek-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.comic-seek-form input {
+  width: 132px;
+}
+.comic-seek-active {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--app-surface-2, rgba(255, 255, 255, 0.06));
+  color: var(--app-text);
 }
 .online-source-manager-page {
   display: flex;
@@ -1241,11 +1303,19 @@
 }
 .online-pagination {
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 18px;
+  gap: 8px;
   padding-top: 12px;
   flex-shrink: 0;
+}
+.online-pagination-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
 }
 @media (max-width: 800px) {
   .online-comics {
@@ -1864,7 +1934,6 @@
   white-space: nowrap;
 }
 .comic-waterfall-status .comic-page-jump {
-  margin-left: auto;
   flex-shrink: 0;
 }
 

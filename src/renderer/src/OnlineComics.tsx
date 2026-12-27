@@ -43,6 +43,7 @@ import type {
   ComicDownloadTask,
   ComicFollowState,
   ComicHubRef,
+  ComicPageSeek,
   ComicRepositoryEntry,
   ComicSearchPage,
   ComicSourceInfo,
@@ -54,6 +55,7 @@ import type {
 } from "../../shared/onlineComics";
 import { formatOnlineComicError as formatComicError } from "../../shared/onlineComicErrors";
 import { appendComicAutoLanguageFilter } from "../../shared/comicSearch";
+import { parseEhentaiSeekInput } from "../../shared/ehentaiSeek";
 import { IconButton, Modal } from "./components";
 import { report, useApp } from "./store";
 import ComicViewer from "./ComicViewer";
@@ -87,8 +89,10 @@ import {
   ReadingPagination,
   ReadingWaterfallStart,
   ReadingWaterfallControls,
+  type ReadingSeekControls,
 } from "./ReadingSearch";
 import {
+  MAX_CURSOR_JUMP_STEPS,
   emptyReadingSearchPage,
   readingResultModePatch,
   readingResultStart,
@@ -1787,7 +1791,19 @@ export default function OnlineComics({
   const page = useRef(1),
     maxPage = useRef<number | undefined>(undefined),
     cursors = useRef<(string | null | undefined)[]>([null]),
+    cursorBasedRef = useRef(true),
+    seekableRef = useRef(false),
     loadingMore = useRef(false);
+  const [discoverLocatingProgress, setDiscoverLocatingProgress] = useState<
+    { current: number; target: number } | undefined
+  >(undefined);
+  const [discoverActiveSeek, setDiscoverActiveSeek] = useState<
+    string | undefined
+  >(undefined);
+  const [discoverSeekError, setDiscoverSeekError] = useState("");
+  const [singleSeekErrors, setSingleSeekErrors] = useState<
+    Record<string, string>
+  >({});
   const section =
     scope.section === "siteFavorites" ? "favorites" : scope.section || "home";
   const downloadSearchIndex = useMemo(
@@ -2655,11 +2671,19 @@ export default function OnlineComics({
                 cursors: [null],
                 maxPage: undefined,
                 jumpPage: "1",
+                activeSeek: undefined,
+                locatingProgress: undefined,
                 error: "",
               }
             : {}),
         },
       }));
+      setSingleSeekErrors((current) => {
+        if (!current[pageId]) return current;
+        const next = { ...current };
+        delete next[pageId];
+        return next;
+      });
     } else {
       loadedSearchKeys.current.delete(`aggregate:${pageId}:${submittedQuery}`);
     }
@@ -2969,24 +2993,50 @@ export default function OnlineComics({
             } as ComicSearchPage);
           };
           if (
+            cursorBasedRef.current &&
             number > 1 &&
             cursors.current[number - 1] === undefined &&
             maxPage.current == null
           ) {
+            const furthestKnown = Math.max(0, cursors.current.length - 1);
+            const stepsNeeded = number - furthestKnown;
+            if (stepsNeeded > MAX_CURSOR_JUMP_STEPS) {
+              const limitPage = furthestKnown + MAX_CURSOR_JUMP_STEPS;
+              throw new Error(
+                seekableRef.current
+                  ? `该源采用游标分页，不支持按页码直接跳转过远（单次最多向后定位 ${MAX_CURSOR_JUMP_STEPS} 页，当前最远可跳至第 ${limitPage} 页）；可使用日期/时间偏移（如 2024-06 或 3m）直接定位更早结果`
+                  : `该源采用游标分页，不支持按页码直接跳转过远（单次最多向后定位 ${MAX_CURSOR_JUMP_STEPS} 页，当前最远可跳至第 ${limitPage} 页）`,
+              );
+            }
             for (
               let previousPage = Math.max(1, cursors.current.length);
               previousPage < number;
               previousPage++
             ) {
+              if (token !== generation.current || !mounted.current) return;
               const nextToken = cursors.current[previousPage - 1];
               if (previousPage > 1 && nextToken == null)
                 throw new Error(
                   `该漫画源最多只能访问第 ${previousPage - 1} 页`,
                 );
-              const intermediate = await fetchSourcePage(
-                previousPage,
-                nextToken,
-              );
+              setDiscoverLocatingProgress({
+                current: previousPage,
+                target: number,
+              });
+              const intermediate =
+                section === "discover" &&
+                seekableRef.current &&
+                previousPage > 1 &&
+                nextToken
+                  ? await api().explore(
+                      sourceId,
+                      exploreIndex,
+                      previousPage,
+                      nextToken,
+                      { cursorOnly: true },
+                    )
+                  : await fetchSourcePage(previousPage, nextToken);
+              if (token !== generation.current || !mounted.current) return;
               if (intermediate.maxPage != null)
                 maxPage.current = intermediate.maxPage;
               if (intermediate.maxPage != null && number > intermediate.maxPage)
@@ -3001,8 +3051,11 @@ export default function OnlineComics({
               )
                 throw new Error(`该漫画源最多只能访问第 ${previousPage} 页`);
             }
+            if (token !== generation.current || !mounted.current) return;
+            setDiscoverLocatingProgress({ current: number, target: number });
           }
           if (
+            cursorBasedRef.current &&
             number > 1 &&
             cursors.current[number - 1] == null &&
             maxPage.current == null
@@ -3014,6 +3067,9 @@ export default function OnlineComics({
         page.current = number;
         cursors.current[number] = result.next;
         maxPage.current = result.maxPage;
+        cursorBasedRef.current = result.cursorBased ?? true;
+        seekableRef.current = Boolean(result.seekable);
+        setDiscoverLocatingProgress(undefined);
         setPageInfo(result);
         setJumpPage(String(number));
         setCards((old) => {
@@ -3053,6 +3109,7 @@ export default function OnlineComics({
           } else if (token === generation.current) {
             listBusy.current = false;
             setBusy(false);
+            setDiscoverLocatingProgress(undefined);
           }
         }
       }
@@ -3091,6 +3148,7 @@ export default function OnlineComics({
       page: number,
       cursor?: string | null,
     ) => Promise<ComicSearchPage>,
+    activeSeekOverride?: string | null,
   ) {
     const key = pageId;
     const requestKey = JSON.stringify([
@@ -3110,26 +3168,44 @@ export default function OnlineComics({
     resultRequests.current.set(requestKey, requestId);
     const isCurrentRequest = () =>
       mounted.current && singleSearchRequestIds.current.get(key) === requestId;
+    const previousState = resultStates.current[key] || defaults;
+    const isCursorBased = previousState.pageInfo?.cursorBased ?? true;
+    const isSeekable = Boolean(previousState.pageInfo?.seekable);
+    const effectiveKeyword = appendComicAutoLanguageFilter(
+      keyword,
+      searchSourceId,
+      comicAutoLanguageFilters,
+    );
     try {
       await loadReadingSearchPage<OnlineComic, ComicSearchPage>({
-        previous: resultStates.current[key] || defaults,
+        previous: previousState,
         number,
         append,
         operation,
+        cursorBased: isCursorBased,
+        seekable: isSeekable,
         fetchPage:
           fetchPage ??
           ((page, cursor) =>
             api().search(
               searchSourceId,
-              appendComicAutoLanguageFilter(
-                keyword,
-                searchSourceId,
-                comicAutoLanguageFilters,
-              ),
+              effectiveKeyword,
               searchOptions,
               page,
               cursor,
             )),
+        fetchCursor:
+          !fetchPage && isCursorBased && isSeekable
+            ? (page, cursor) =>
+                api().search(
+                  searchSourceId,
+                  effectiveKeyword,
+                  searchOptions,
+                  page,
+                  cursor,
+                  { cursorOnly: true },
+                )
+            : undefined,
         unpack: (result) => ({
           items: result.comics,
           next: result.next,
@@ -3139,7 +3215,13 @@ export default function OnlineComics({
         current: isCurrentRequest,
         update: (patch) => {
           if (!isCurrentRequest()) return;
-          const next = { ...(resultStates.current[key] || defaults), ...patch };
+          const next = {
+            ...(resultStates.current[key] || defaults),
+            ...patch,
+            ...(activeSeekOverride !== undefined && patch.busy === false && !patch.error
+              ? { activeSeek: activeSeekOverride ?? undefined }
+              : {}),
+          };
           resultStates.current = { ...resultStates.current, [key]: next };
           setSingleSearchPages((pages) => ({ ...pages, [key]: next }));
         },
@@ -3150,6 +3232,167 @@ export default function OnlineComics({
         resultRequests.current.delete(requestKey);
     }
   }
+  const cancelSingleSearchJump = useCallback(() => {
+    const key = singleSearchPageKey;
+    const nextId = (singleSearchRequestIds.current.get(key) || 0) + 1;
+    singleSearchRequestIds.current.set(key, nextId);
+    const currentState = resultStates.current[key];
+    if (!currentState) return;
+    const next = {
+      ...currentState,
+      busy: false,
+      loadingOperation: undefined,
+      locatingProgress: undefined,
+    };
+    resultStates.current = { ...resultStates.current, [key]: next };
+    setSingleSearchPages((pages) => ({ ...pages, [key]: next }));
+  }, [singleSearchPageKey]);
+  const cancelDiscoverJump = useCallback(() => {
+    generation.current++;
+    listBusy.current = false;
+    setBusy(false);
+    setDiscoverLocatingProgress(undefined);
+  }, []);
+  const seekSingleSearchPage = useCallback(
+    async (rawInput: string) => {
+      if (!sourceId || !scope.search) return;
+      const parsed = parseEhentaiSeekInput(rawInput);
+      if (!parsed.ok) {
+        setSingleSeekErrors((current) => ({
+          ...current,
+          [singleSearchPageKey]: parsed.error,
+        }));
+        return;
+      }
+      setSingleSeekErrors((current) => {
+        if (!current[singleSearchPageKey]) return current;
+        const next = { ...current };
+        delete next[singleSearchPageKey];
+        return next;
+      });
+      remember(readingResultStart());
+      const state = resultStates.current[singleSearchPageKey] || singleSearchPage;
+      const anchor =
+        parsed.seek.kind === "jump" &&
+        (state.activeSeek || state.visiblePage > 1)
+          ? (state.cursors[state.visiblePage] ??
+            state.cursors[state.visiblePage - 1] ??
+            null)
+          : null;
+      const effectiveKeyword = appendComicAutoLanguageFilter(
+        scope.search,
+        sourceId,
+        comicAutoLanguageFilters,
+      );
+      const seek: ComicPageSeek = parsed.seek;
+      await singleSearchPageLoaderRef.current(
+        singleSearchPageKey,
+        sourceId,
+        scope.search,
+        state.submittedOptions,
+        1,
+        false,
+        state,
+        "replace",
+        () =>
+          api().search(
+            sourceId,
+            effectiveKeyword,
+            state.submittedOptions,
+            1,
+            anchor,
+            { seek },
+          ),
+        parsed.label,
+      );
+    },
+    [
+      sourceId,
+      scope.search,
+      singleSearchPageKey,
+      singleSearchPage,
+      JSON.stringify(comicAutoLanguageFilters),
+    ],
+  );
+  const resetSingleSearchSeek = useCallback(async () => {
+    if (!sourceId || !scope.search) return;
+    setSingleSeekErrors((current) => {
+      if (!current[singleSearchPageKey]) return current;
+      const next = { ...current };
+      delete next[singleSearchPageKey];
+      return next;
+    });
+    remember(readingResultStart());
+    const state = resultStates.current[singleSearchPageKey] || singleSearchPage;
+    await singleSearchPageLoaderRef.current(
+      singleSearchPageKey,
+      sourceId,
+      scope.search,
+      state.submittedOptions,
+      1,
+      false,
+      state,
+      "replace",
+      undefined,
+      null,
+    );
+  }, [sourceId, scope.search, singleSearchPageKey, singleSearchPage]);
+  const seekDiscoverPage = useCallback(
+    async (rawInput: string) => {
+      if (!sourceId || section !== "discover" || !current?.explore.length)
+        return;
+      const parsed = parseEhentaiSeekInput(rawInput);
+      if (!parsed.ok) {
+        setDiscoverSeekError(parsed.error);
+        return;
+      }
+      setDiscoverSeekError("");
+      const token = ++generation.current;
+      listBusy.current = true;
+      setBusy(true);
+      setError("");
+      setDiscoverLocatingProgress(undefined);
+      const anchor =
+        parsed.seek.kind === "jump" && (discoverActiveSeek || page.current > 1)
+          ? (cursors.current[page.current] ??
+            cursors.current[page.current - 1] ??
+            null)
+          : null;
+      try {
+        const result = await api().explore(sourceId, exploreIndex, 1, anchor, {
+          seek: parsed.seek,
+        });
+        if (token !== generation.current || !mounted.current) return;
+        remember(readingResultStart());
+        page.current = 1;
+        cursors.current = [null, result.next];
+        maxPage.current = result.maxPage;
+        cursorBasedRef.current = result.cursorBased ?? true;
+        seekableRef.current = Boolean(result.seekable);
+        setDiscoverActiveSeek(parsed.label);
+        setPageInfo(result);
+        setJumpPage("1");
+        setCards(result.comics);
+      } catch (reason) {
+        if (token === generation.current && mounted.current)
+          setDiscoverSeekError(formatComicError(reason));
+      } finally {
+        if (token === generation.current && mounted.current) {
+          listBusy.current = false;
+          setBusy(false);
+        }
+      }
+    },
+    [sourceId, section, current?.explore.length, exploreIndex, discoverActiveSeek],
+  );
+  const resetDiscoverSeek = useCallback(async () => {
+    setDiscoverSeekError("");
+    setDiscoverActiveSeek(undefined);
+    cursors.current = [null];
+    page.current = 1;
+    maxPage.current = undefined;
+    await loadPageRef.current(1);
+  }, []);
 
   categoryPageLoaderRef.current = async (
     number,
@@ -3312,7 +3555,12 @@ export default function OnlineComics({
     cursors.current = [null];
     page.current = 1;
     maxPage.current = undefined;
+    cursorBasedRef.current = true;
+    seekableRef.current = false;
     loadingMore.current = false;
+    setDiscoverLocatingProgress(undefined);
+    setDiscoverActiveSeek(undefined);
+    setDiscoverSeekError("");
     setPageInfo(undefined);
     setJumpPage("1");
   }, [
@@ -6127,7 +6375,9 @@ export default function OnlineComics({
                   </div>
                 )
               )}
-              {displayCards.length > 0 &&
+              {(displayCards.length > 0 ||
+                (singleResultPage && Boolean(singleSearchPage.activeSeek)) ||
+                (section === "discover" && Boolean(discoverActiveSeek))) &&
                 !isAggregateSearchPage &&
                 ![
                   "favorites",
@@ -6143,11 +6393,21 @@ export default function OnlineComics({
                 !(singleResultPage && displayResultMode === "waterfall") && (
                   <ReadingPagination
                     page={displayPage}
-                    maxPage={displayPageInfo?.maxPage}
+                    maxPage={
+                      singleResultPage
+                        ? (singleSearchPage.maxPage ?? displayPageInfo?.maxPage)
+                        : displayPageInfo?.maxPage
+                    }
                     busy={displayBusy}
                     hasMore={
-                      displayPageInfo?.maxPage != null
-                        ? displayPage < displayPageInfo.maxPage
+                      (singleResultPage
+                        ? (singleSearchPage.maxPage ?? displayPageInfo?.maxPage)
+                        : displayPageInfo?.maxPage) != null
+                        ? displayPage <
+                          ((singleResultPage
+                            ? (singleSearchPage.maxPage ??
+                              displayPageInfo?.maxPage)
+                            : displayPageInfo?.maxPage) ?? 0)
                         : displayPageInfo?.next !== null
                     }
                     jump={displayJumpPage}
@@ -6157,6 +6417,45 @@ export default function OnlineComics({
                         : undefined
                     }
                     go={(number) => void loadVisiblePage(number)}
+                    locatingProgress={
+                      singleResultPage
+                        ? singleSearchPage.locatingProgress
+                        : discoverLocatingProgress
+                    }
+                    onCancelJump={
+                      singleResultPage
+                        ? cancelSingleSearchJump
+                        : cancelDiscoverJump
+                    }
+                    jumpError={
+                      singleResultPage
+                        ? singleSearchPage.jumpError ||
+                          (displayResultMode === "pagination"
+                            ? singleSearchPage.error
+                            : "")
+                        : undefined
+                    }
+                    seek={
+                      singleResultPage &&
+                      isSingleSearchPage &&
+                      singleSearchPage.pageInfo?.seekable
+                        ? ({
+                            activeSeek: singleSearchPage.activeSeek,
+                            busy: displayBusy,
+                            onSeek: (input) => void seekSingleSearchPage(input),
+                            onReset: () => void resetSingleSearchSeek(),
+                            error: singleSeekErrors[singleSearchPageKey],
+                          } satisfies ReadingSeekControls)
+                        : section === "discover" && displayPageInfo?.seekable
+                          ? ({
+                              activeSeek: discoverActiveSeek,
+                              busy: displayBusy,
+                              onSeek: (input) => void seekDiscoverPage(input),
+                              onReset: () => void resetDiscoverSeek(),
+                              error: discoverSeekError,
+                            } satisfies ReadingSeekControls)
+                          : undefined
+                    }
                   />
                 )}
               {singleResultPage && displayResultMode === "waterfall" && (
@@ -6173,6 +6472,18 @@ export default function OnlineComics({
                   go={(number) => void loadVisiblePage(number)}
                   load={() =>
                     void loadVisiblePage(singleSearchPage.endPage + 1, true)
+                  }
+                  onCancelJump={cancelSingleSearchJump}
+                  seek={
+                    isSingleSearchPage && singleSearchPage.pageInfo?.seekable
+                      ? ({
+                          activeSeek: singleSearchPage.activeSeek,
+                          busy: displayBusy,
+                          onSeek: (input) => void seekSingleSearchPage(input),
+                          onReset: () => void resetSingleSearchSeek(),
+                          error: singleSeekErrors[singleSearchPageKey],
+                        } satisfies ReadingSeekControls)
+                      : undefined
                   }
                 />
               )}
