@@ -1602,12 +1602,13 @@ export default function OnlineComics({
   const downloadQueueGroups = useMemo<DownloadQueueGroup[]>(() => {
     const groups = new Map<string, ComicDownloadTask[]>();
     for (const task of tasks) {
-      // Paused tasks stay listed: pausing used to hide the whole group, which
-      // looked like the download had been deleted.
+      // Keep paused and failed tasks listed so users can inspect failure
+      // reasons, retry, or cancel/clean them up directly from the queue modal.
       if (
         task.state !== "downloading" &&
         task.state !== "queued" &&
-        task.state !== "paused"
+        task.state !== "paused" &&
+        task.state !== "failed"
       )
         continue;
       const key = `${task.sourceId}\u0000${task.comicId}`;
@@ -1615,49 +1616,71 @@ export default function OnlineComics({
       group.push(task);
       groups.set(key, group);
     }
-    return [...groups].map(([id, entries]) => {
-      const active = entries.filter(
-        (task) => task.state === "downloading" || task.state === "queued",
-      );
-      const paused = entries.filter((task) => task.state === "paused");
-      const downloading = active.filter(
-        (task) => task.state === "downloading",
-      ).length;
-      const queued = active.length - downloading;
-      const pausedOnly = !!paused.length && !active.length;
-      const total = entries.reduce((sum, task) => sum + (task.total || 0), 0);
-      const done = entries.reduce(
-        (sum, task) => sum + Math.min(task.done || 0, task.total || 0),
-        0,
-      );
-      const source = sources.find((entry) => entry.id === entries[0].sourceId);
-      return {
-        id,
-        title: entries[0].comicTitle,
-        subtitle: [
-          source?.name,
-          downloading ? `${downloading} 章下载中` : "",
-          queued ? `${queued} 章排队` : "",
-          paused.length ? `${paused.length} 章已暂停` : "",
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        taskIds: entries.map((task) => task.id),
-        activeTaskIds: active.map((task) => task.id),
-        pausedTaskIds: paused.map((task) => task.id),
-        downloading,
-        queued,
-        paused: paused.length,
-        progress: total ? Math.round((done / total) * 100) : undefined,
-        progressLabel: total
-          ? `已下载 ${done} / ${total} 页${pausedOnly ? " · 已暂停" : ""}`
-          : downloading
-            ? "正在读取漫画页列表…"
-            : pausedOnly
-              ? "已暂停"
-              : "等待开始",
-      };
-    });
+    return [...groups]
+      .map(([id, entries]) => {
+        const active = entries.filter(
+          (task) => task.state === "downloading" || task.state === "queued",
+        );
+        const paused = entries.filter((task) => task.state === "paused");
+        const failed = entries.filter((task) => task.state === "failed");
+        const downloading = active.filter(
+          (task) => task.state === "downloading",
+        ).length;
+        const queued = active.length - downloading;
+        const pausedOnly = !!paused.length && !active.length && !failed.length;
+        const failedOnly = !!failed.length && !active.length && !paused.length;
+        const total = entries.reduce((sum, task) => sum + (task.total || 0), 0);
+        const done = entries.reduce(
+          (sum, task) => sum + Math.min(task.done || 0, task.total || 0),
+          0,
+        );
+        const source = sources.find((entry) => entry.id === entries[0].sourceId);
+        return {
+          id,
+          title: entries[0].comicTitle,
+          subtitle: [
+            source?.name,
+            downloading ? `${downloading} 章下载中` : "",
+            queued ? `${queued} 章排队` : "",
+            paused.length ? `${paused.length} 章已暂停` : "",
+            failed.length ? `${failed.length} 章失败` : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          taskIds: entries.map((task) => task.id),
+          activeTaskIds: active.map((task) => task.id),
+          pausedTaskIds: paused.map((task) => task.id),
+          failedTaskIds: failed.map((task) => task.id),
+          failures: failed.map((task) => ({
+            title: task.title,
+            error: formatComicError(task.error || "下载失败"),
+          })),
+          downloading,
+          queued,
+          paused: paused.length,
+          progress: total ? Math.round((done / total) * 100) : undefined,
+          progressLabel: total
+            ? `已下载 ${done} / ${total} 页${failedOnly ? " · 下载失败" : pausedOnly ? " · 已暂停" : ""}`
+            : downloading
+              ? "正在读取漫画页列表…"
+              : failedOnly
+                ? "下载失败"
+                : pausedOnly
+                  ? "已暂停"
+                  : "等待开始",
+        };
+      })
+      .sort((a, b) => {
+        const rank = (group: DownloadQueueGroup) =>
+          group.downloading > 0
+            ? 0
+            : group.queued > 0
+              ? 1
+              : group.paused > 0
+                ? 2
+                : 3;
+        return rank(a) - rank(b);
+      });
   }, [tasks, sources]);
   // Download buttons only distinguish "no task" from "downloaded/queued"; the
   // exact progress stays in the download queue popup.
@@ -6549,6 +6572,24 @@ export default function OnlineComics({
               ),
             )
           }
+          retry={(taskIds) =>
+            void run(() =>
+              Promise.all(
+                taskIds.map((id) => api().downloadAction(id, "resume")),
+              ),
+            )
+          }
+          retryAll={() => {
+            const failedIds = downloadQueueGroups.flatMap(
+              (group) => group.failedTaskIds || [],
+            );
+            if (!failedIds.length) return;
+            void run(() =>
+              Promise.all(
+                failedIds.map((id) => api().downloadAction(id, "resume")),
+              ),
+            );
+          }}
           cancel={(taskIds) =>
             void run(() =>
               Promise.all(

@@ -2928,8 +2928,22 @@ export class OnlineComicService implements Omit<
             if (error.code === "ENOENT") return [];
             throw error;
           });
-        for (const file of files.filter((file) =>
-          /^\d{6,}\.image(?:\.part)?$/.test(file),
+        const ownedFiles = new Set(
+          (task.pages || [])
+            .map((page) => page?.file)
+            .filter(
+              (file): file is string =>
+                typeof file === "string" &&
+                file.length > 0 &&
+                path.basename(file) === file,
+            ),
+        );
+        for (const file of files.filter(
+          (file) =>
+            /^\d{6,}\.image(?:\.part)?$/.test(file) ||
+            ownedFiles.has(file) ||
+            (ownedFiles.size > 0 &&
+              /^cover\.(?:webp|jpe?g|png|gif|avif)$/i.test(file)),
         ))
           await fs.rm(path.join(task.directory, file), { force: true });
         // An emptied chapter folder goes away; a folder that still holds other
