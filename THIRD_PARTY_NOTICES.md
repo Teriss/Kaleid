@@ -72,7 +72,7 @@ Microsoft SignalR JavaScript 客户端和 MessagePack 协议包固定为 10.0.11
 - 精确下载地址、文件大小、哈希及组件版本在 `scripts/video-runtime.json` 固定，并随包保存为 `resources/video-runtime/runtime-lock.json`。
 - 未修改的发行说明和 COPYING 材料保留在 `resources/video-runtime/` 及 `licenses/`。构建和依赖来源见 [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) 与 [mpv Copyright](https://github.com/mpv-player/mpv/blob/6a262d11f6/Copyright)。
 
-这些二进制包含 GPL 组件，发布者需要核对并提供对应构建的源代码材料。Kaleid 的 C# 视频窗口宿主属于本项目 AGPL 源码；其随附 .NET 运行时保留 MIT 许可及运行时第三方声明。
+这些二进制包含 GPL 组件，发布者需要核对并提供对应构建的源代码材料。Kaleid 的原生 Rust Win32 视频窗口宿主（`native/video-host`）属于本项目 AGPL 源码，不再依赖或随附 .NET 运行时；其构建使用的 Rust 依赖（如 `windows-sys`、`serde`、`serde_json`）分别按 MIT / Apache-2.0 许可使用，精确版本固定在 `native/Cargo.lock`。
 
 ### FSRCNNX 超分着色器
 

@@ -28,10 +28,21 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and native target
+        uses: actions/cache@v4
         with:
-          dotnet-version: "10.0.x"
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            native/target/
+          key: cargo-win-x64-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: |
+            cargo-win-x64-
 
       - name: Cache native runtime downloads
         uses: actions/cache@v4
@@ -49,6 +60,9 @@ jobs:
 
       - name: Unit tests
         run: npm run test:unit
+
+      - name: Rust tests
+        run: cargo test --manifest-path native/Cargo.toml
 
       - name: Build
         run: npm run build

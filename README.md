@@ -129,7 +129,7 @@ Kaleid 是面向 Windows 的本地优先多媒体浏览器。可以浏览自己�
 <details>
 <summary>从源码运行与打包</summary>
 
-需要 Windows x64、Node.js 24 和 .NET 10 SDK。在项目根目录执行：
+需要 Windows x64、Node.js 24 和 Rust 工具链（`rustc` / `cargo`）。在项目根目录执行：
 
 ```powershell
 npm ci

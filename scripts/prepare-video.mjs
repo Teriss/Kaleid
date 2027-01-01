@@ -3,7 +3,6 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import os from "node:os";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (process.platform !== "win32" || process.arch !== "x64")
@@ -161,45 +160,21 @@ for (const name of ["mpv", "ffprobe"]) {
   } else run(sevenZip, ["x", "-y", `-o${destination}`, archive]);
   await fs.writeFile(marker, spec.sha256);
 }
-run("dotnet", [
-  "publish",
-  "native/video-host/VideoHost.csproj",
-  "-c",
-  "Release",
-  "-o",
-  path.join(runtime, "host"),
-  "--nologo",
+run("cargo", [
+  "build",
+  "--release",
+  "--manifest-path",
+  "native/Cargo.toml",
+  "-p",
+  "video-host",
 ]);
-const hostDeps = JSON.parse(
-  await fs.readFile(
-    path.join(
-      root,
-      "native/video-host/bin/Release/net10.0-windows/win-x64/VideoHost.deps.json",
-    ),
-    "utf8",
-  ),
+const hostDir = path.join(runtime, "host");
+await fs.rm(hostDir, { recursive: true, force: true });
+await fs.mkdir(hostDir, { recursive: true });
+await fs.copyFile(
+  path.join(root, "native/target/release/VideoHost.exe"),
+  path.join(hostDir, "VideoHost.exe"),
 );
-for (const name of [
-  "Microsoft.NETCore.App.Runtime.win-x64",
-  "Microsoft.WindowsDesktop.App.Runtime.win-x64",
-]) {
-  const dependency = Object.keys(hostDeps.libraries).find((key) =>
-    key.startsWith(`runtimepack.${name}/`),
-  );
-  if (!dependency) throw new Error(`Missing runtime version: ${name}`);
-  const version = dependency.split("/")[1];
-  const nuget =
-    process.env.NUGET_PACKAGES || path.join(os.homedir(), ".nuget/packages");
-  const directory = path.join(nuget, name.toLowerCase(), version);
-  // The desktop pack shares the .NET license; retain every notice it includes.
-  for (const file of await fs.readdir(directory)) {
-    if (/^(LICENSE|THIRD-PARTY-NOTICES).*\.txt$/i.test(file))
-      await fs.copyFile(
-        path.join(directory, file),
-        path.join(runtime, "host", `${name}-${file}`),
-      );
-  }
-}
 await fs.copyFile(
   path.join(root, "scripts/video-runtime.json"),
   path.join(runtime, "runtime-lock.json"),
