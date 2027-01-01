@@ -160,11 +160,16 @@ for (const name of ["mpv", "ffprobe"]) {
   } else run(sevenZip, ["x", "-y", `-o${destination}`, archive]);
   await fs.writeFile(marker, spec.sha256);
 }
+const cargoTargetDir = process.env.CARGO_TARGET_DIR
+  ? path.resolve(root, process.env.CARGO_TARGET_DIR)
+  : path.join(root, "native/target");
 run("cargo", [
   "build",
   "--release",
   "--manifest-path",
   "native/Cargo.toml",
+  "--target-dir",
+  cargoTargetDir,
   "-p",
   "video-host",
 ]);
@@ -172,7 +177,7 @@ const hostDir = path.join(runtime, "host");
 await fs.rm(hostDir, { recursive: true, force: true });
 await fs.mkdir(hostDir, { recursive: true });
 await fs.copyFile(
-  path.join(root, "native/target/release/VideoHost.exe"),
+  path.join(cargoTargetDir, "release/VideoHost.exe"),
   path.join(hostDir, "VideoHost.exe"),
 );
 await fs.copyFile(

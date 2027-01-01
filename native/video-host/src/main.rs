@@ -24,15 +24,16 @@ mod win32_host {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetParent,
-        GetWindowLongPtrW, IsWindow, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW,
-        SetParent, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
-        GWLP_USERDATA, HWND_MESSAGE, HWND_TOP, MSG, WM_APP, WM_DESTROY, WM_TIMER, WNDCLASSW,
+        GetWindowLongPtrW, IsWindow, IsWindowVisible, KillTimer, PostMessageW, PostQuitMessage,
+        RegisterClassW, SetParent, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        TranslateMessage, GWLP_USERDATA, HWND_MESSAGE, HWND_TOP, MSG, WM_APP, WM_DESTROY,
+        WM_NCDESTROY, WM_TIMER, WNDCLASSW,
     };
 
     use crate::protocol::{
         format_event, is_valid_surface_rect, parse_command, show_window_command, HostCommand,
         HostEvent, LaunchArgs, HOST_WINDOW_CAPTION, HOST_WINDOW_STYLE, LIVENESS_INTERVAL_MS,
-        REDRAW_FLAGS, SWP_NOACTIVATE_FLAG, SW_HIDE_CMD,
+        REDRAW_FLAGS, SWP_NOACTIVATE_FLAG, SW_HIDE_CMD, SW_SHOWNA_CMD,
     };
 
     const WM_APP_DRAIN_COMMANDS: u32 = WM_APP + 1;
@@ -109,7 +110,7 @@ mod win32_host {
 
     struct HostState {
         host_hwnd: HWND,
-        initial_parent: HWND,
+        current_parent: HWND,
         parent_process: ProcessMonitor,
         queue: Arc<Mutex<VecDeque<HostCommand>>>,
         exiting: bool,
@@ -155,11 +156,18 @@ mod win32_host {
                         move_id,
                     } => unsafe {
                         let target = parent_hwnd as HWND;
+                        let mut was_visible_before_hide = false;
                         if IsWindow(target) != 0 {
+                            was_visible_before_hide = IsWindowVisible(self.host_hwnd) != 0;
                             ShowWindow(self.host_hwnd, SW_HIDE_CMD);
                             SetParent(self.host_hwnd, target);
                         }
                         let ok = GetParent(self.host_hwnd) == target;
+                        if ok {
+                            self.current_parent = target;
+                        } else if was_visible_before_hide && IsWindow(self.host_hwnd) != 0 {
+                            ShowWindow(self.host_hwnd, SW_SHOWNA_CMD);
+                        }
                         self.emit(&HostEvent::Moved {
                             moved: move_id,
                             ok,
@@ -175,7 +183,7 @@ mod win32_host {
                     } => unsafe {
                         // HWND_TOP is required: Chromium owns sibling HWNDs which
                         // otherwise cover this native surface with its black DOM slot.
-                        SetWindowPos(
+                        let positioned = SetWindowPos(
                             self.host_hwnd,
                             HWND_TOP,
                             x,
@@ -183,17 +191,19 @@ mod win32_host {
                             width,
                             height,
                             SWP_NOACTIVATE_FLAG,
-                        );
+                        ) != 0;
+                        // ShowWindow returns the previous visibility state, not a success boolean.
                         ShowWindow(self.host_hwnd, show_window_command(visible, width, height));
                         if visible {
                             RedrawWindow(self.host_hwnd, ptr::null(), ptr::null_mut(), REDRAW_FLAGS);
                         }
                         if let Some(resized) = rect_id {
-                            let ok = is_valid_surface_rect(
-                                IsWindow(self.host_hwnd) != 0,
-                                width,
-                                height,
-                            );
+                            let ok = positioned
+                                && is_valid_surface_rect(
+                                    IsWindow(self.host_hwnd) != 0,
+                                    width,
+                                    height,
+                                );
                             self.emit(&HostEvent::Resized { resized, ok });
                         }
                     },
@@ -212,6 +222,9 @@ mod win32_host {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if msg == WM_NCDESTROY {
+            PostQuitMessage(0);
+        }
         DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
@@ -230,7 +243,10 @@ mod win32_host {
                     return 0;
                 }
                 WM_TIMER if wparam == LIVENESS_TIMER_ID => {
-                    if IsWindow(state.initial_parent) == 0 || !state.parent_process.is_alive() {
+                    if IsWindow(state.current_parent) == 0
+                        || IsWindow(state.host_hwnd) == 0
+                        || !state.parent_process.is_alive()
+                    {
                         state.request_exit(hwnd);
                     }
                     return 0;
@@ -315,7 +331,7 @@ mod win32_host {
             let queue = Arc::new(Mutex::new(VecDeque::new()));
             let mut state = Box::new(HostState {
                 host_hwnd,
-                initial_parent,
+                current_parent: initial_parent,
                 parent_process: ProcessMonitor::open(args.parent_pid),
                 queue: Arc::clone(&queue),
                 exiting: false,
