@@ -1,0 +1,238 @@
+import type { MusicAPI } from "../music";
+import type { OnlineComicsAPI } from "../onlineComics";
+import { NOVEL_API_METHODS, type OnlineNovelsAPI } from "../onlineNovels";
+import type { AppAPI } from "../types";
+import type { VideoAPI } from "../video";
+
+/**
+ * Pure runtime channel & method registries with zero external runtime
+ * dependencies so sandboxed Electron preload scripts can import this file
+ * safely without pulling `zod` into the preload bundle.
+ */
+export const IPC_CHANNELS = {
+  mediaCall: "media:call",
+  videoCall: "video:call",
+  videoOverlay: "video:overlay",
+  musicCall: "music:call",
+  musicPublish: "music:publish",
+  musicCommand: "music:command",
+  musicWindowSnapshot: "music:window-snapshot",
+  musicWindowBootstrap: "music:window-bootstrap",
+  musicWindowPin: "music:window-pin",
+  musicWindowReady: "music:window-ready",
+  musicWindowInteraction: "music:window-interaction",
+  onlineComicsCall: "comic:call",
+  onlineNovelsCall: "novel:call",
+  appTheme: "app:theme",
+  appUpdateState: "app:update-state",
+  appUpdatePackages: "app:update-packages",
+  appUpdatePackageDelete: "app:update-package-delete",
+  appUpdateCheck: "app:update-check",
+  appUpdateDownload: "app:update-download",
+  appUpdateIgnore: "app:update-ignore",
+  appUpdateInstall: "app:update-install",
+  appWindowState: "app:window-state",
+  appWindowChromePointer: "app:window-chrome-pointer",
+  appWindowCommand: "app:window-command",
+  appWindowDrag: "app:window-drag",
+} as const;
+
+export const IPC_EVENTS = {
+  videoAudioFocus: "video:audio-focus",
+  videoExports: "video:exports",
+  videoState: "video:state",
+  videoInput: "video:input",
+  musicState: "music:state",
+  musicCommand: "music:command",
+  musicWindowPointer: "music:window-pointer",
+  onlineComicsChange: "comic:change",
+  onlineComicsUI: "comic:ui",
+  onlineNovelsChange: "novel:change",
+  appTheme: "app:theme",
+  appUpdateState: "app:update-state",
+  appWindowState: "app:window-state",
+  appWindowChromePointer: "app:window-chrome-pointer",
+  libraryScan: "library:scan",
+  libraryIndexChange: "library:index-change",
+  libraryHistoryChange: "library:history-change",
+} as const;
+
+export const MEDIA_IPC_METHODS = [
+  "chooseFolders",
+  "libraries",
+  "statistics",
+  "createLibrary",
+  "addRoots",
+  "removeRoot",
+  "renameLibrary",
+  "removeLibrary",
+  "scan",
+  "reconcile",
+  "cancelScan",
+  "query",
+  "item",
+  "resolveBrowseLocation",
+  "layoutMetrics",
+  "musicQueueIds",
+  "musicItems",
+  "analyzeLoudness",
+  "openExternal",
+  "copyText",
+  "copyFiles",
+  "copyPaths",
+  "renameFile",
+  "trashFiles",
+  "renameFolder",
+  "folders",
+  "favorite",
+  "saveProgress",
+  "opened",
+  "readText",
+  "lyrics",
+  "musicSession",
+  "saveMusicSession",
+  "musicPlaylists",
+  "saveMusicPlaylist",
+  "deleteMusicPlaylist",
+  "applyMusicCandidate",
+  "restoreMusicMetadata",
+  "searchMusicMetadata",
+  "comicPages",
+  "comicPageMetrics",
+  "comicContext",
+  "comicWorks",
+  "saveComicWork",
+  "deleteComicWork",
+  "saveComicPreferences",
+  "saveComicBookmark",
+  "deleteComicBookmark",
+  "releaseComic",
+  "setVideoCover",
+  "reveal",
+  "settings",
+  "saveSettings",
+  "clearCache",
+  "removeRecent",
+  "clearRecent",
+] as const satisfies readonly (keyof AppAPI)[];
+
+export type MediaIpcMethod = (typeof MEDIA_IPC_METHODS)[number];
+
+export const VIDEO_CALL_METHODS = [
+  "windowGesture",
+  "present",
+  "pin",
+  "musicFocus",
+  "audioFocusAck",
+  "open",
+  "close",
+  "command",
+  "bounds",
+  "subtitle",
+  "queue",
+  "export",
+  "exports",
+  "cancelExport",
+  "revealExport",
+] as const satisfies readonly (keyof VideoAPI)[];
+
+export type VideoCallMethod = (typeof VIDEO_CALL_METHODS)[number];
+
+export const MUSIC_IPC_METHODS = [
+  "upgrade",
+  "playlists",
+  "savePlaylist",
+  "deletePlaylist",
+  "favorite",
+  "opened",
+  "special",
+  "aiConfig",
+  "saveAI",
+  "generateTheme",
+  "models",
+  "downloadModel",
+  "navidromeConfig",
+  "saveNavidrome",
+  "navidrome",
+  "proxy",
+  "http",
+  "request",
+  "resource",
+  "saveCatalog",
+  "items",
+  "session",
+  "saveSession",
+  "window",
+] as const satisfies readonly (keyof MusicAPI)[];
+
+export type MusicIpcMethod = (typeof MUSIC_IPC_METHODS)[number];
+
+export const ONLINE_COMICS_IPC_METHODS = [
+  "categories",
+  "ranking",
+  "settingAction",
+  "sources",
+  "repositories",
+  "repository",
+  "openAddress",
+  "removeRepository",
+  "install",
+  "importFile",
+  "enable",
+  "uninstall",
+  "checkUpdates",
+  "update",
+  "settings",
+  "search",
+  "explore",
+  "category",
+  "details",
+  "tagTarget",
+  "thumbnails",
+  "login",
+  "logout",
+  "favorite",
+  "library",
+  "removeHistory",
+  "hubList",
+  "hubSet",
+  "following",
+  "checkFollowing",
+  "readerItem",
+  "pages",
+  "context",
+  "saveProgress",
+  "preferences",
+  "bookmark",
+  "deleteBookmark",
+  "release",
+  "downloads",
+  "enqueue",
+  "downloadAction",
+  "downloadDirectory",
+  "revealDownload",
+  "respondUI",
+] as const satisfies readonly (keyof OnlineComicsAPI)[];
+
+export type OnlineComicsIpcMethod = (typeof ONLINE_COMICS_IPC_METHODS)[number];
+
+export const ONLINE_NOVELS_IPC_METHODS =
+  NOVEL_API_METHODS satisfies readonly (keyof OnlineNovelsAPI)[];
+
+export type OnlineNovelsIpcMethod = (typeof ONLINE_NOVELS_IPC_METHODS)[number];
+
+export const APP_DIRECT_IPC_CHANNELS = {
+  appTheme: IPC_CHANNELS.appTheme,
+  updateState: IPC_CHANNELS.appUpdateState,
+  listUpdatePackages: IPC_CHANNELS.appUpdatePackages,
+  deleteUpdatePackage: IPC_CHANNELS.appUpdatePackageDelete,
+  checkForUpdates: IPC_CHANNELS.appUpdateCheck,
+  downloadUpdate: IPC_CHANNELS.appUpdateDownload,
+  ignoreUpdate: IPC_CHANNELS.appUpdateIgnore,
+  installUpdate: IPC_CHANNELS.appUpdateInstall,
+  windowState: IPC_CHANNELS.appWindowState,
+  windowCommand: IPC_CHANNELS.appWindowCommand,
+  windowDrag: IPC_CHANNELS.appWindowDrag,
+} as const satisfies Partial<Record<keyof AppAPI, string>>;
+
+export type AppDirectIpcMethod = keyof typeof APP_DIRECT_IPC_CHANNELS;

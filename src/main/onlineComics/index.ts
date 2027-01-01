@@ -3,12 +3,13 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
-  ipcMain,
   safeStorage,
   session,
   shell,
   utilityProcess,
 } from "electron";
+import { IPC_CHANNELS, ONLINE_COMICS_IPC_CONTRACTS } from "../../shared/ipc";
+import { mainWindowSenderVerifier, registerIpcDispatch } from "../ipcRouter";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -3116,67 +3117,16 @@ export function installOnlineComics(
     app.getPath("userData"),
     networkProxy,
   );
-  const allowed = new Set<keyof OnlineComicsAPI>([
-    "sources",
-    "repositories",
-    "repository",
-    "openAddress",
-    "removeRepository",
-    "install",
-    "importFile",
-    "enable",
-    "uninstall",
-    "checkUpdates",
-    "update",
-    "settings",
-    "settingAction",
-    "search",
-    "explore",
-    "category",
-    "categories",
-    "ranking",
-    "details",
-    "tagTarget",
-    "thumbnails",
-    "login",
-    "logout",
-    "favorite",
-    "library",
-    "removeHistory",
-    "hubList",
-    "hubSet",
-    "following",
-    "checkFollowing",
-    "readerItem",
-    "pages",
-    "context",
-    "saveProgress",
-    "preferences",
-    "bookmark",
-    "deleteBookmark",
-    "release",
-    "downloads",
-    "enqueue",
-    "downloadAction",
-    "downloadDirectory",
-    "revealDownload",
-    "respondUI",
-  ]);
-  ipcMain.handle(
-    "comic:call",
-    (event, method: keyof OnlineComicsAPI, args: any[]) => {
-      if (
-        event.sender !== getWindow()?.webContents ||
-        event.senderFrame !== event.sender.mainFrame ||
-        !allowed.has(method) ||
-        !Array.isArray(args)
-      )
-        throw new Error("无效漫画请求");
-      return (
+  registerIpcDispatch({
+    channel: IPC_CHANNELS.onlineComicsCall,
+    contract: ONLINE_COMICS_IPC_CONTRACTS,
+    verifySender: mainWindowSenderVerifier(getWindow, "无效漫画请求"),
+    errorMessage: "无效漫画请求",
+    dispatch: (method, args) =>
+      (
         service[method as keyof OnlineComicService] as (...args: any[]) => any
-      )(...args);
-    },
-  );
+      )(...args),
+  });
   app.once("will-quit", () => service.close());
   return service;
 }

@@ -1,5 +1,7 @@
-import { BrowserWindow, ipcMain, screen } from "electron";
+import { BrowserWindow, screen } from "electron";
+import { IPC_CHANNELS, videoOverlayArgsSchema } from "../shared/ipc";
 import type { VideoOverlayState } from "../shared/video";
+import { mainWindowSenderVerifier, registerIpcRouter } from "./ipcRouter";
 
 /** A layered window can blend over mpv's child HWND; DOM z-index cannot. */
 export function installVideoOverlay(getWindow: () => BrowserWindow | null) {
@@ -81,36 +83,19 @@ export function installVideoOverlay(getWindow: () => BrowserWindow | null) {
       overlay.setIgnoreMouseEvents(ignore, { forward: true });
     }
   };
-  ipcMain.handle("video:overlay", (event, value: VideoOverlayState) => {
-    const parent = getMainWindow();
-    if (
-      !parent ||
-      event.sender !== parent.webContents ||
-      event.senderFrame !== parent.webContents.mainFrame
-    )
-      throw new Error("无权访问视频控制层");
-    if (
-      !value ||
-      typeof value.visible !== "boolean" ||
-      !Array.isArray(value.regions) ||
-      value.regions.length > 8 ||
-      !value.regions.every(
-        (region) =>
-          region &&
-          [region.x, region.y, region.width, region.height].every(
-            (n) =>
-              typeof n === "number" &&
-              Number.isFinite(n) &&
-              Math.abs(n) < 50000,
-          ) &&
-          region.width >= 0 &&
-          region.height >= 0,
-      )
-    )
-      throw new Error("无效控制层区域");
-    state = value;
-    sync();
-    pointer();
+  registerIpcRouter({
+    verifySender: mainWindowSenderVerifier(getMainWindow, "无权访问视频控制层"),
+    routes: {
+      [IPC_CHANNELS.videoOverlay]: {
+        schema: videoOverlayArgsSchema,
+        errorMessage: "无效控制层区域",
+        handler: ([value]) => {
+          state = value;
+          sync();
+          pointer();
+        },
+      },
+    },
   });
   function bindWindow(parent: BrowserWindow) {
     parent.webContents.setWindowOpenHandler(({ url, frameName }) => {

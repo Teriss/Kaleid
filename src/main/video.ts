@@ -2,11 +2,12 @@ import {
   app,
   BrowserWindow,
   dialog,
-  ipcMain,
   powerSaveBlocker,
   screen,
   shell,
 } from "electron";
+import { IPC_CHANNELS, VIDEO_IPC_CONTRACTS } from "../shared/ipc";
+import { mainWindowSenderVerifier, registerIpcDispatch } from "./ipcRouter";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -1035,28 +1036,15 @@ export function installVideo(
       throw new Error("播放会话已失效");
     return current;
   }
-  ipcMain.handle(
-    "video:call",
-    async (event, method: string, ...args: any[]) => {
-      const window = getWindow();
-      if (
-        !window ||
-        event.sender !== window.webContents ||
-        event.senderFrame !== window.webContents.mainFrame
-      )
-        throw new Error("无权访问视频播放");
+  registerIpcDispatch({
+    channel: IPC_CHANNELS.videoCall,
+    contract: VIDEO_IPC_CONTRACTS,
+    wireFormat: "spread",
+    verifySender: mainWindowSenderVerifier(getWindow, "无权访问视频播放"),
+    dispatch: async (method, rawArgs, window) => {
+      const args = rawArgs as any[];
       if (method === "open") {
         const input = args[0];
-        if (
-          !input ||
-          !/^[a-f0-9]{32}$/.test(input.mediaId) ||
-          typeof input.sessionId !== "string" ||
-          !/^[\w-]{1,100}$/.test(input.sessionId) ||
-          typeof input.autoPlay !== "boolean" ||
-          (input.presentation !== undefined &&
-            !["card", "embedded"].includes(input.presentation))
-        )
-          throw new Error("无效的播放请求");
         // Assign the new session synchronously; older asynchronous startup cannot regain ownership.
         const previous = current;
         const p: Playback = {
@@ -1109,11 +1097,6 @@ export function installVideo(
         return p.state;
       }
       if (method === "queue") {
-        if (
-          typeof args[0] !== "string" ||
-          !["name", "added", "recent"].includes(args[1])
-        )
-          throw new Error("无效的选集请求");
         return call("videoQueue", args[0], args[1]);
       }
       if (method === "audioFocusAck") {
@@ -1215,16 +1198,6 @@ export function installVideo(
       if (method === "windowGesture") {
         const value = args[1];
         if (
-          !value ||
-          !["begin", "update", "end"].includes(value.type) ||
-          ![value.x, value.y].every(
-            (n) => Number.isFinite(n) && Math.abs(n) < 1000000,
-          ) ||
-          (value.edge &&
-            !["n", "s", "w", "e", "nw", "ne", "sw", "se"].includes(value.edge))
-        )
-          throw new Error("无效窗口操作");
-        if (
           !floating ||
           p.state.presentation !== "floating" ||
           floating.isFullScreen()
@@ -1276,11 +1249,7 @@ export function installVideo(
         return { moved };
       }
       if (method === "present") {
-        if (!["card", "embedded", "floating"].includes(args[1]))
-          throw new Error("无效显示方式");
         const mode = args[1];
-        if (args[2] !== undefined && !["manual", "automatic"].includes(args[2]))
-          throw new Error("无效画中画来源");
         p.state.presentationReason =
           mode === "floating" ? (args[2] ?? "manual") : undefined;
         presenting = presenting.catch(() => {}).then(() => present(p, mode));
@@ -1288,7 +1257,6 @@ export function installVideo(
         return;
       }
       if (method === "pin") {
-        if (typeof args[1] !== "boolean") throw new Error("无效置顶状态");
         floating?.setAlwaysOnTop(args[1]);
         p.state.alwaysOnTop = args[1];
         if (floating) overlay?.setHostWindow(floating);
@@ -1298,16 +1266,6 @@ export function installVideo(
       }
       if (method === "bounds") {
         const bounds = args[1] as VideoBounds;
-        if (
-          !bounds ||
-          ![bounds.x, bounds.y, bounds.width, bounds.height].every(
-            (n) =>
-              typeof n === "number" &&
-              Number.isFinite(n) &&
-              Math.abs(n) < 50000,
-          )
-        )
-          throw new Error("无效画面区域");
         await synchronizeSurface(p, bounds);
         return;
       }
@@ -1439,7 +1397,7 @@ export function installVideo(
       }
       send(p, true);
     },
-  );
+  });
   function bindWindow(window: BrowserWindow) {
     window.on("enter-full-screen", () => {
       if (current && current.state.presentation !== "floating") {

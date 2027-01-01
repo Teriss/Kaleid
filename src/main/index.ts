@@ -4,11 +4,21 @@ import {
   ClipboardItem,
   clipboard,
   dialog,
-  ipcMain,
   protocol,
   shell,
   utilityProcess,
 } from "electron";
+import {
+  APP_IPC_CONTRACTS,
+  IPC_CHANNELS,
+  MEDIA_IPC_CONTRACTS,
+} from "../shared/ipc";
+import {
+  anyWindowMainFrameVerifier,
+  mainWindowSenderVerifier,
+  registerIpcDispatch,
+  registerIpcRouter,
+} from "./ipcRouter";
 import electronUpdater from "electron-updater";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -704,83 +714,70 @@ void app
           new ClipboardItem({ "text/uri-list": urls.join("\r\n") }),
         ]);
     }
-    ipcMain.handle("media:call", async (event, method: string, args: any[]) => {
-      if (
-        event.sender !== window?.webContents ||
-        event.senderFrame !== window.webContents.mainFrame
-      )
-        throw new Error("无效调用来源");
-      if (!Array.isArray(args)) throw new Error("无效参数");
-      if (method === "removeRecent" || method === "clearRecent") {
-        const id = method === "removeRecent" ? args[0] : undefined;
-        if (
-          method === "removeRecent" &&
-          (typeof id !== "string" || !id || id.length > 1024)
-        )
-          throw new Error("无效的历史标识");
-        let cleared = 0;
-        const errors: string[] = [];
-        const remote =
-          typeof id === "string" && /^(online|navidrome):/.test(id);
-        if (!id || !remote) {
-          try {
-            cleared += await call("clearRecent", id);
-          } catch (error) {
-            errors.push(`本地历史：${String(error)}`);
+    registerIpcDispatch({
+      channel: IPC_CHANNELS.mediaCall,
+      contract: MEDIA_IPC_CONTRACTS,
+      verifySender: mainWindowSenderVerifier(() => window, "无效调用来源"),
+      dispatch: async (method, rawArgs) => {
+        const args = [...rawArgs] as any[];
+        if (method === "removeRecent" || method === "clearRecent") {
+          const id = method === "removeRecent" ? args[0] : undefined;
+          let cleared = 0;
+          const errors: string[] = [];
+          const remote =
+            typeof id === "string" && /^(online|navidrome):/.test(id);
+          if (!id || !remote) {
+            try {
+              cleared += await call("clearRecent", id);
+            } catch (error) {
+              errors.push(`本地历史：${String(error)}`);
+            }
           }
-        }
-        if (!id || remote) {
-          try {
-            cleared += musicService.clearRecent(id);
-          } catch (error) {
-            errors.push(`音乐历史：${String(error)}`);
+          if (!id || remote) {
+            try {
+              cleared += musicService.clearRecent(id);
+            } catch (error) {
+              errors.push(`音乐历史：${String(error)}`);
+            }
           }
+          if (cleared) window?.webContents.send("library:history-change");
+          return { cleared, errors };
         }
-        if (cleared) window?.webContents.send("library:history-change");
-        return { cleared, errors };
-      }
-      if (method === "chooseFolders") {
-        const result = await dialog.showOpenDialog(window!, {
-          title: "选择媒体文件夹",
-          properties: ["openDirectory", "multiSelections"],
-        });
-        const folders = result.canceled
-          ? []
-          : await Promise.all(result.filePaths.map((p) => fs.realpath(p)));
-        folders.forEach((p) => selectedFolders.add(normalized(p)));
-        return folders;
-      }
-      if (method === "createLibrary") {
-        const input = args[0];
-        if (
-          !input ||
-          typeof input.name !== "string" ||
-          !input.name.trim() ||
-          input.name.length > 80 ||
-          !Object.hasOwn(EXTENSIONS, input.type)
-        )
-          throw new Error("无效的媒体库名称或类型");
-        return call(method, {
-          name: input.name,
-          type: input.type,
-          roots: await validatedRoots(input.roots),
-        });
-      }
-      if (method === "reveal")
-        return shell.showItemInFolder(await call("reveal", args[0]));
-      if (method === "openExternal") {
-        const [target] = await call("resolvePaths", [args[0]]);
-        if (!target) throw new Error("找不到该媒体");
-        const result = await shell.openPath(target.path);
-        if (result) throw new Error(result);
-        return;
-      }
-      if (method === "copyText") {
-        const [text] = args;
-        if (typeof text !== "string") throw new Error("无效的剪贴板文本");
-        clipboard.writeText(text);
-        return;
-      }
+        if (method === "chooseFolders") {
+          const result = await dialog.showOpenDialog(window!, {
+            title: "选择媒体文件夹",
+            properties: ["openDirectory", "multiSelections"],
+          });
+          const folders = result.canceled
+            ? []
+            : await Promise.all(result.filePaths.map((p) => fs.realpath(p)));
+          folders.forEach((p) => selectedFolders.add(normalized(p)));
+          return folders;
+        }
+        if (method === "createLibrary") {
+          const input = args[0];
+          if (!Object.hasOwn(EXTENSIONS, input.type))
+            throw new Error("无效的媒体库名称或类型");
+          return call(method, {
+            name: input.name,
+            type: input.type,
+            roots: await validatedRoots(input.roots),
+          });
+        }
+        if (method === "reveal")
+          return shell.showItemInFolder(await call("reveal", args[0]));
+        if (method === "openExternal") {
+          const [target] = await call("resolvePaths", [args[0]]);
+          if (!target) throw new Error("找不到该媒体");
+          const result = await shell.openPath(target.path);
+          if (result) throw new Error(result);
+          return;
+        }
+        if (method === "copyText") {
+          const [text] = args;
+          clipboard.writeText(text);
+          return;
+        }
       if (method === "copyFiles") {
         const targets = await call("resolvePaths", args[0]);
         await copyTargets(targets);
@@ -864,123 +861,111 @@ void app
         synchronizeTheme(args[0].theme);
         return;
       }
-      if (method === "query") {
-        const q = args[0] as MediaQuery;
-        if (
-          !q ||
-          typeof q !== "object" ||
-          (q.search && typeof q.search !== "string")
-        )
-          throw new Error("无效查询");
-      }
-      const result = await call(method, ...args);
-      if (method === "opened")
-        window?.webContents.send("library:history-change");
-      return result;
+        const result = await call(method, ...args);
+        if (method === "opened")
+          window?.webContents.send("library:history-change");
+        return result;
+      },
     });
-    ipcMain.handle("app:theme", (event) => {
-      if (
-        !BrowserWindow.fromWebContents(event.sender) ||
-        event.senderFrame !== event.sender.mainFrame
-      )
-        throw new Error("无效主题来源");
-      return appTheme;
-    });
-    const assertAppUpdateSender = (event: Electron.IpcMainInvokeEvent) => {
-      if (
-        !BrowserWindow.fromWebContents(event.sender) ||
-        event.senderFrame !== event.sender.mainFrame
-      )
-        throw new Error("无效更新操作来源");
-    };
-    ipcMain.handle("app:update-state", (event) => {
-      assertAppUpdateSender(event);
-      return updateState;
-    });
-    ipcMain.handle("app:update-packages", async (event) => {
-      assertAppUpdateSender(event);
-      return listCachedUpdatePackages();
-    });
-    ipcMain.handle("app:update-package-delete", async (event, id: unknown) => {
-      assertAppUpdateSender(event);
-      if (
-        typeof id !== "string" ||
-        !/^(?:pending\/)?[^\\/]+\.(?:exe|msi)$/i.test(id)
-      )
-        throw new Error("无效的安装包标识");
-      if (updateState.status === "downloading")
-        throw new Error("更新下载期间无法删除安装包");
-      const pending = id.startsWith("pending/");
-      const name = pending ? id.slice("pending/".length) : id;
-      if (path.basename(name) !== name) throw new Error("无效的安装包标识");
-      const directories = await updateCacheDirectories();
-      const fullPath = path.resolve(
-        pending ? directories.pending : directories.root,
-        name,
-      );
-      const activeFile = (autoUpdater as any).downloadedUpdateHelper?.file;
-      if (
-        typeof activeFile === "string" &&
-        path.resolve(activeFile) === fullPath
-      )
-        throw new Error("此安装包正在用于安装更新，暂时无法删除");
-      const info = await fs.lstat(fullPath);
-      if (!info.isFile()) throw new Error("目标不是安装包文件");
-      await fs.unlink(fullPath);
-    });
-    ipcMain.handle("app:update-check", async (event) => {
-      assertAppUpdateSender(event);
-      return checkForAppUpdates();
-    });
-    ipcMain.handle("app:update-download", async (event) => {
-      assertAppUpdateSender(event);
-      if (
-        !updatesSupported ||
-        !updateState.version ||
-        !["available", "error"].includes(updateState.status)
-      )
-        return updateState;
-      publishUpdateState({
-        status: "downloading",
-        percent: 0,
-        message: "正在下载更新（0%）",
-      });
-      try {
-        await autoUpdater.downloadUpdate();
-      } catch (error) {
-        publishUpdateState({
-          status: "error",
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-      return updateState;
-    });
-    ipcMain.handle("app:update-ignore", async (event, version: unknown) => {
-      assertAppUpdateSender(event);
-      if (
-        typeof version !== "string" ||
-        !version ||
-        version !== updateState.version
-      )
-        throw new Error("无效的更新版本");
-      const settings = (await call("settings")) as Settings;
-      await call("saveSettings", {
-        ...settings,
-        ignoredUpdateVersion: version,
-      });
-      ignoredUpdateVersion = version;
-      publishUpdateState({
-        status: "ignored",
-        version,
-        percent: undefined,
-        message: undefined,
-      });
-    });
-    ipcMain.handle("app:update-install", (event) => {
-      assertAppUpdateSender(event);
-      if (updateState.status !== "downloaded")
-        throw new Error("更新尚未下载完成");
-      autoUpdater.quitAndInstall();
+    registerIpcRouter({
+      verifySender: anyWindowMainFrameVerifier("无效更新操作来源"),
+      routes: {
+        [IPC_CHANNELS.appTheme]: {
+          schema: APP_IPC_CONTRACTS[IPC_CHANNELS.appTheme],
+          verifySender: anyWindowMainFrameVerifier("无效主题来源"),
+          handler: () => appTheme,
+        },
+        [IPC_CHANNELS.appUpdateState]: {
+          schema: APP_IPC_CONTRACTS[IPC_CHANNELS.appUpdateState],
+          handler: () => updateState,
+        },
+        [IPC_CHANNELS.appUpdatePackages]: {
+          schema: APP_IPC_CONTRACTS[IPC_CHANNELS.appUpdatePackages],
+          handler: () => listCachedUpdatePackages(),
+        },
+        [IPC_CHANNELS.appUpdatePackageDelete]: {
+          schema: APP_IPC_CONTRACTS[IPC_CHANNELS.appUpdatePackageDelete],
+          errorMessage: "无效的安装包标识",
+          handler: async ([id]) => {
+            if (updateState.status === "downloading")
+              throw new Error("更新下载期间无法删除安装包");
+            const pending = id.startsWith("pending/");
+            const name = pending ? id.slice("pending/".length) : id;
+            if (path.basename(name) !== name) throw new Error("无效的安装包标识");
+            const directories = await updateCacheDirectories();
+            const fullPath = path.resolve(
+              pending ? directories.pending : directories.root,
+              name,
+            );
+            const activeFile = (autoUpdater as any).downloadedUpdateHelper?.file;
+            if (
+              typeof activeFile === "string" &&
+              path.resolve(activeFile) === fullPath
+            )
+              throw new Error("此安装包正在用于安装更新，暂时无法删除");
+            const info = await fs.lstat(fullPath);
+            if (!info.isFile()) throw new Error("目标不是安装包文件");
+            await fs.unlink(fullPath);
+          },
+        },
+        [IPC_CHANNELS.appUpdateCheck]: {
+          schema: APP_IPC_CONTRACTS[IPC_CHANNELS.appUpdateCheck],
+          handler: () => checkForAppUpdates(),
+        },
+        [IPC_CHANNELS.appUpdateDownload]: {
+          schema: APP_IPC_CONTRACTS[IPC_CHANNELS.appUpdateDownload],
+          handler: async () => {
+            if (
+              !updatesSupported ||
+              !updateState.version ||
+              !["available", "error"].includes(updateState.status)
+            )
+              return updateState;
+            publishUpdateState({
+              status: "downloading",
+              percent: 0,
+              message: "正在下载更新（0%）",
+            });
+            try {
+              await autoUpdater.downloadUpdate();
+            } catch (error) {
+              publishUpdateState({
+                status: "error",
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+            return updateState;
+          },
+        },
+        [IPC_CHANNELS.appUpdateIgnore]: {
+          schema: APP_IPC_CONTRACTS[IPC_CHANNELS.appUpdateIgnore],
+          errorMessage: "无效的更新版本",
+          handler: async ([version]) => {
+            if (version !== updateState.version)
+              throw new Error("无效的更新版本");
+            const settings = (await call("settings")) as Settings;
+            await call("saveSettings", {
+              ...settings,
+              ignoredUpdateVersion: version,
+            });
+            ignoredUpdateVersion = version;
+            publishUpdateState({
+              status: "ignored",
+              version,
+              percent: undefined,
+              message: undefined,
+            });
+          },
+        },
+        [IPC_CHANNELS.appUpdateInstall]: {
+          schema: APP_IPC_CONTRACTS[IPC_CHANNELS.appUpdateInstall],
+          handler: () => {
+            if (updateState.status !== "downloaded")
+              throw new Error("更新尚未下载完成");
+            autoUpdater.quitAndInstall();
+          },
+        },
+      },
     });
     const startupSettings = (await call("settings")) as Settings;
     ignoredUpdateVersion = startupSettings.ignoredUpdateVersion;

@@ -1,6 +1,13 @@
-import { app, BrowserWindow, ipcMain, nativeImage, screen } from "electron";
+import { app, BrowserWindow, nativeImage, screen } from "electron";
 import path from "node:path";
+import {
+  IPC_CHANNELS,
+  musicWindowInteractionArgsSchema,
+  musicWindowPinArgsSchema,
+  noArgsSchema,
+} from "../shared/ipc";
 import type { MusicWindowState } from "../shared/music";
+import { registerIpcEvent, registerIpcRouter } from "./ipcRouter";
 
 interface MiniWindowHost {
   getMain(): BrowserWindow | null;
@@ -33,36 +40,51 @@ export function installMusicMiniWindow(host: MiniWindowHost) {
     if (event.senderFrame !== event.sender.mainFrame || !isSender(event.sender))
       throw new Error("遥控窗口访问被拒绝");
   };
-  ipcMain.handle("music:window-snapshot", (event) => {
-    trusted(event);
-    return host.snapshot();
+  registerIpcRouter({
+    verifySender: trusted,
+    routes: {
+      [IPC_CHANNELS.musicWindowSnapshot]: {
+        schema: noArgsSchema,
+        handler: () => host.snapshot(),
+      },
+      [IPC_CHANNELS.musicWindowBootstrap]: {
+        schema: noArgsSchema,
+        handler: () => ({
+          state: host.snapshot(),
+          pinned: host.read("mini:alwaysOnTop") !== false,
+          theme: host.theme(),
+        }),
+      },
+      [IPC_CHANNELS.musicWindowPin]: {
+        schema: musicWindowPinArgsSchema,
+        errorMessage: "无效的置顶状态",
+        handler: ([value]) => {
+          if (value !== undefined) {
+            window!.setAlwaysOnTop(value);
+            host.write("mini:alwaysOnTop", value);
+          }
+          // Before the transparent native window is shown Windows can report false
+          // even though the requested topmost flag is already configured.
+          return host.read("mini:alwaysOnTop") !== false;
+        },
+      },
+    },
   });
-  ipcMain.handle("music:window-bootstrap", (event) => {
-    trusted(event);
-    return {
-      state: host.snapshot(),
-      pinned: host.read("mini:alwaysOnTop") !== false,
-      theme: host.theme(),
-    };
+  registerIpcEvent({
+    channel: IPC_CHANNELS.musicWindowReady,
+    schema: noArgsSchema,
+    verifySender: trusted,
+    handler: () => {
+      ready?.();
+    },
   });
-  ipcMain.handle("music:window-pin", (event, value?: boolean) => {
-    trusted(event);
-    if (value !== undefined) {
-      if (typeof value !== "boolean") throw new Error("无效的置顶状态");
-      window!.setAlwaysOnTop(value);
-      host.write("mini:alwaysOnTop", value);
-    }
-    // Before the transparent native window is shown Windows can report false
-    // even though the requested topmost flag is already configured.
-    return host.read("mini:alwaysOnTop") !== false;
-  });
-  ipcMain.on("music:window-ready", (event) => {
-    trusted(event);
-    ready?.();
-  });
-  ipcMain.on("music:window-interaction", (event, active: boolean) => {
-    trusted(event);
-    interacting = active === true;
+  registerIpcEvent({
+    channel: IPC_CHANNELS.musicWindowInteraction,
+    schema: musicWindowInteractionArgsSchema,
+    verifySender: trusted,
+    handler: ([active]) => {
+      interacting = active === true;
+    },
   });
 
   function close() {

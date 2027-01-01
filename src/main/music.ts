@@ -2,11 +2,21 @@ import musicRoutes from "../shared/musicRoutes.json";
 import {
   app,
   BrowserWindow,
-  ipcMain,
   protocol,
   safeStorage,
   session,
 } from "electron";
+import {
+  IPC_CHANNELS,
+  MUSIC_IPC_CONTRACTS,
+  musicCommandArgsSchema,
+  musicPublishArgsSchema,
+} from "../shared/ipc";
+import {
+  mainWindowSenderVerifier,
+  registerIpcDispatch,
+  registerIpcEvent,
+} from "./ipcRouter";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -412,28 +422,25 @@ export function installMusic(
     )
       throw new Error("音乐接口访问被拒绝");
   };
-  ipcMain.handle("music:call", async (event, method: string, args: any[]) => {
-    trusted(event);
-    if (!Array.isArray(args) || JSON.stringify(args).length > 5_000_000)
-      throw new Error("音乐请求过大");
-    if (method === "upgrade") return upgrade();
-    if (method === "playlists") {
-      await upgrade();
-      return disk.playlists ?? [];
-    }
-    if (method === "savePlaylist") {
-      await upgrade();
-      const input = args[0];
-      if (
-        !input ||
-        typeof input.name !== "string" ||
-        !input.name.trim() ||
-        !Array.isArray(input.songIds) ||
-        input.songIds.length > 100000 ||
-        input.songIds.some((id: any) => typeof id !== "string")
-      )
-        throw new Error("无效的歌单");
-      const existing = disk.playlists.find((row: any) => row.id === input.id);
+  registerIpcDispatch({
+    channel: IPC_CHANNELS.musicCall,
+    contract: MUSIC_IPC_CONTRACTS,
+    verifySender: mainWindowSenderVerifier(getMain, "音乐接口访问被拒绝"),
+    beforeValidate: (_method, rawArgs) => {
+      if (!Array.isArray(rawArgs) || JSON.stringify(rawArgs).length > 5_000_000)
+        throw new Error("音乐请求过大");
+    },
+    dispatch: async (method, rawArgs) => {
+      const args = rawArgs as any[];
+      if (method === "upgrade") return upgrade();
+      if (method === "playlists") {
+        await upgrade();
+        return disk.playlists ?? [];
+      }
+      if (method === "savePlaylist") {
+        await upgrade();
+        const input = args[0];
+        const existing = disk.playlists.find((row: any) => row.id === input.id);
       const saved = {
         id: existing?.id ?? randomUUID(),
         name: input.name.trim().slice(0, 100),
@@ -848,32 +855,23 @@ export function installMusic(
       throw new Error("无效的音乐窗口");
     }
     throw new Error("未知的音乐接口");
+    },
   });
-  ipcMain.on("music:publish", (event, state: Partial<MusicWindowState>) => {
-    trusted(event);
-    current = { ...current, ...state };
-    mini.publish(state);
+  registerIpcEvent({
+    channel: IPC_CHANNELS.musicPublish,
+    schema: musicPublishArgsSchema,
+    verifySender: (event) => trusted(event),
+    handler: ([state]) => {
+      const patch = state as Partial<MusicWindowState>;
+      current = { ...current, ...patch };
+      mini.publish(patch);
+    },
   });
-  ipcMain.on("music:command", (event, command: string, value?: number) => {
-    trusted(event, true);
-    if (
-      [
-        "play",
-        "pause",
-        "toggle",
-        "next",
-        "previous",
-        "seek",
-        "expand",
-        "close",
-        "favorite",
-        "repeat",
-        "order",
-        "volume",
-        "mute",
-        "queue",
-      ].includes(command)
-    ) {
+  registerIpcEvent({
+    channel: IPC_CHANNELS.musicCommand,
+    schema: musicCommandArgsSchema,
+    verifySender: (event) => trusted(event, true),
+    handler: ([command, value]) => {
       if (command === "close") {
         mini.close();
         return;
@@ -885,7 +883,7 @@ export function installMusic(
         main?.focus();
       }
       getMain()?.webContents.send("music:command", command, value);
-    }
+    },
   });
   let quitting = false;
   app.on("before-quit", () => {

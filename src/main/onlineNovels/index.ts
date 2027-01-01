@@ -2,11 +2,12 @@ import {
   app,
   BrowserWindow,
   dialog,
-  ipcMain,
   safeStorage,
   shell,
   type Session,
 } from "electron";
+import { IPC_CHANNELS, ONLINE_NOVELS_IPC_CONTRACTS } from "../../shared/ipc";
+import { mainWindowSenderVerifier, registerIpcDispatch } from "../ipcRouter";
 import fs from "node:fs/promises";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -2175,19 +2176,15 @@ export function installOnlineNovels(
     app.getPath("userData"),
     networkProxy,
   );
-  const allowed = new Set<string>(NOVEL_API_METHODS);
-  ipcMain.handle("novel:call", (event, method: string, args: unknown[]) => {
-    if (
-      event.sender !== getWindow()?.webContents ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !allowed.has(method) ||
-      !Array.isArray(args) ||
-      args.length > 5
-    )
-      throw new Error("无效小说请求");
-    return (
-      service[method as keyof OnlineNovelService] as (...args: any[]) => unknown
-    ).apply(service, args);
+  registerIpcDispatch({
+    channel: IPC_CHANNELS.onlineNovelsCall,
+    contract: ONLINE_NOVELS_IPC_CONTRACTS,
+    verifySender: mainWindowSenderVerifier(getWindow, "无效小说请求"),
+    errorMessage: "无效小说请求",
+    dispatch: (method, args) =>
+      (
+        service[method as keyof OnlineNovelService] as (...args: any[]) => unknown
+      ).apply(service, [...args]),
   });
   app.once("will-quit", () => service.close());
   return service;
