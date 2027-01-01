@@ -2,6 +2,7 @@ import { isSupportedMusicItem, isSupportedMusicId } from "../../shared/music";
 import { musicItems, isRemote } from "./music/catalog";
 import { create } from "zustand";
 import { applyTheme } from "./theme";
+import { useLibraryStore, useSettingsStore } from "./stores";
 import {
   DEFAULT_SETTINGS,
   type Library,
@@ -41,9 +42,13 @@ export const useApp = create<AppState>((set, get) => ({
       window.media.libraries(),
       window.media.statistics(),
     ]);
+    useLibraryStore.getState().setLibrarySnapshot(libraries, counts);
     set({ libraries, counts, revision: get().revision + 1 });
   },
-  touch: () => set({ revision: get().revision + 1 }),
+  touch: () => {
+    useLibraryStore.getState().touch();
+    set({ revision: get().revision + 1 });
+  },
   notify: (toast, toastKind = "info") => {
     clearTimeout(toastTimer);
     set({ toast, toastKind });
@@ -51,10 +56,19 @@ export const useApp = create<AppState>((set, get) => ({
   },
   setSettings: async (settings) => {
     await window.media.saveSettings(settings);
+    useSettingsStore.getState().hydrateSettings(settings);
     set({ settings });
     applyTheme(settings.theme);
   },
 }));
+useApp.subscribe((state, previous) => {
+  if (state.scans !== previous.scans) {
+    useLibraryStore.setState({ scans: state.scans });
+  }
+  if (state.settings !== previous.settings) {
+    useSettingsStore.getState().hydrateSettings(state.settings);
+  }
+});
 export function report(error: unknown) {
   useApp
     .getState()

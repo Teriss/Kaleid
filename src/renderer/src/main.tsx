@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import "./music/folia.css";
 import "./styles.css";
@@ -7,8 +8,18 @@ import "./reader.css";
 import "./theme.css";
 import { initializeTheme } from "./theme";
 import { installDesktopInteractionPolicy } from "./desktopInteraction";
+import { appQueryClient, subscribeMainInvalidations } from "./query";
 initializeTheme();
 installDesktopInteractionPolicy();
+
+function QueryInvalidationBridge({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  useEffect(() => subscribeMainInvalidations(appQueryClient), []);
+  return <>{children}</>;
+}
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -32,6 +43,10 @@ class ErrorBoundary extends React.Component<
 }
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
-    <App />
+    <QueryClientProvider client={appQueryClient}>
+      <QueryInvalidationBridge>
+        <App />
+      </QueryInvalidationBridge>
+    </QueryClientProvider>
   </ErrorBoundary>,
 );
