@@ -17,7 +17,6 @@ dist/
 **/*.test.*
 **/*.spec.*
 /playwright.config.*
-/vitest.config.*
 /scripts/profile-wall.mjs
 /scripts/smoke-*.mjs
 /scripts/encode-folia-demo.mjs

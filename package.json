@@ -7,6 +7,8 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
+    "test:unit": "vitest run",
+    "test:ci": "npm run typecheck && npm run test:unit",
     "test:novels": "vitest run tests/unit/onlineNovels.test.ts tests/unit/readingSearch.test.ts",
     "test:reading:search": "node scripts/check-reading-search-app.mjs",
     "test:shelf:app": "node scripts/check-archive-shelf-app.mjs",
