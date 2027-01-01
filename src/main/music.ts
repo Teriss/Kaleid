@@ -6,7 +6,6 @@ import {
   protocol,
   safeStorage,
   session,
-  shell,
 } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -235,16 +234,6 @@ export function installMusic(
     if (!PROVIDERS.has(provider)) throw new Error("该音乐来源已停用");
     if (bridges.has(provider)) return bridges.get(provider);
     let value: any;
-    if (provider === "kugou")
-      value = load("kugou/kugouApiBridge.cjs").createKugouApiBridge({
-        store,
-        safeStorage,
-      });
-    if (provider === "bodian")
-      value = load("bodian/bodianApiBridge.cjs").createBodianApiBridge({
-        store,
-        safeStorage,
-      });
     if (provider === "ytm") {
       const sandbox = load("ytm/sandbox.cjs").createYtmSandbox({
         BrowserWindow,
@@ -265,15 +254,6 @@ export function installMusic(
         browserSignIn,
       });
     }
-    if (provider === "spotify")
-      value = load("spotify/spotifyApiBridge.cjs").createSpotifyApiBridge({
-        store,
-        safeStorage,
-        fetch: networking(`music.${provider}`),
-        openExternal: (url: string) => shell.openExternal(url),
-        language: () => "zh-CN",
-        audioDirectory: path.join(directory, "folia-spotify"),
-      });
     if (!value) throw new Error("不支持的音乐平台");
     bridges.set(provider, value);
     return value;

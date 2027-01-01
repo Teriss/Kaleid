@@ -52,7 +52,6 @@
       "vendor/folia/electron/**/*",
       "vendor/folia/LICENSE",
       "vendor/folia/UPSTREAM.json",
-      "vendor/folia/src/**/*",
       "vendor/folia/shared/**/*",
       "vendor/folia/ADAPTATIONS.md",
       "vendor/wenku8/**/*",
@@ -69,8 +68,7 @@
     "asarUnpack": [
       "node_modules/sharp/**/*",
       "node_modules/@img/**/*",
-      "node_modules/ffmpeg-static/**/*",
-      "node_modules/@lox-audioserver/**/*"
+      "node_modules/ffmpeg-static/**/*"
     ],
     "win": {
       "icon": "build/icon.ico",
@@ -134,7 +132,6 @@
     "@applemusic-like-lyrics/ttml": "1.0.1",
     "@chenglou/pretext": "0.0.9",
     "@google/genai": "2.24.0",
-    "@lox-audioserver/node-librespot": "0.5.1",
     "@microsoft/signalr": "10.0.11",
     "@microsoft/signalr-protocol-msgpack": "10.0.11",
     "@neteasecloudmusicapienhanced/api": "4.41.1",
@@ -147,7 +144,6 @@
     "axios": "1.20.0",
     "bgutils-js": "4.0.3",
     "blueimp-md5": "2.19.0",
-    "bodian-music-api": "0.1.2",
     "budoux": "0.9.3",
     "chardet": "^2.2.0",
     "cheerio": "1.2.0",
@@ -165,7 +161,6 @@
     "i18next": "26.4.2",
     "i18next-browser-languagedetector": "8.2.1",
     "iconv-lite": "^0.7.3",
-    "kugoumusicapi": "https://github.com/MakcRe/KuGouMusicApi/archive/refs/tags/v1.6.0.tar.gz",
     "lucide-react": "^1.59.0",
     "music-metadata": "^12.2.3",
     "opencc-js": "1.4.2",
