@@ -8,9 +8,57 @@ pub const SW_SHOWNA_CMD: i32 = 8;
 pub const SWP_NOACTIVATE_FLAG: u32 = 0x0010;
 pub const REDRAW_FLAGS: u32 = 0x0001 | 0x0080 | 0x0100; // RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW
 pub const LIVENESS_INTERVAL_MS: u32 = 1000;
+pub const FALLBACK_POLL_INTERVAL_MS: u32 = 50;
 
 pub const HTTRANSPARENT_VAL: isize = -1;
 pub const HTCLIENT_VAL: isize = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseHookAction {
+    HookActive {
+        stop_fallback_timer: bool,
+        emit_recovered: bool,
+    },
+    FallbackPolling {
+        start_fallback_timer: bool,
+        emit_failed: bool,
+    },
+    Idle {
+        unhook: bool,
+        stop_fallback_timer: bool,
+    },
+}
+
+/// Pure transition logic for `WH_MOUSE_LL` hook installation and fallback polling timer.
+pub fn resolve_mouse_hook_transition(
+    need_hook: bool,
+    hook_installed: bool,
+    fallback_timer_active: bool,
+    install_succeeded: Option<bool>,
+) -> MouseHookAction {
+    if !need_hook {
+        return MouseHookAction::Idle {
+            unhook: hook_installed,
+            stop_fallback_timer: fallback_timer_active,
+        };
+    }
+    if hook_installed {
+        return MouseHookAction::HookActive {
+            stop_fallback_timer: fallback_timer_active,
+            emit_recovered: false,
+        };
+    }
+    match install_succeeded {
+        Some(true) => MouseHookAction::HookActive {
+            stop_fallback_timer: fallback_timer_active,
+            emit_recovered: fallback_timer_active,
+        },
+        Some(false) | None => MouseHookAction::FallbackPolling {
+            start_fallback_timer: !fallback_timer_active,
+            emit_failed: !fallback_timer_active,
+        },
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchMode {
@@ -132,6 +180,14 @@ pub enum HostEvent {
         y: i32,
         width: i32,
         height: i32,
+    },
+    HookStatus {
+        #[serde(rename = "hookStatus")]
+        hook_status: &'static str,
+        #[serde(rename = "fallbackPolling")]
+        fallback_polling: bool,
+        #[serde(rename = "win32Error", skip_serializing_if = "Option::is_none")]
+        win32_error: Option<u32>,
     },
 }
 
@@ -818,6 +874,79 @@ mod tests {
                 height: 310,
             }),
             r#"{"boundsSet":"b1","ok":true,"x":10,"y":20,"width":480,"height":310}"#
+        );
+        assert_eq!(
+            format_event(&HostEvent::HookStatus {
+                hook_status: "fallback",
+                fallback_polling: true,
+                win32_error: Some(5),
+            }),
+            r#"{"hookStatus":"fallback","fallbackPolling":true,"win32Error":5}"#
+        );
+        assert_eq!(
+            format_event(&HostEvent::HookStatus {
+                hook_status: "active",
+                fallback_polling: false,
+                win32_error: None,
+            }),
+            r#"{"hookStatus":"active","fallbackPolling":false}"#
+        );
+    }
+
+    #[test]
+    fn resolves_mouse_hook_install_and_fallback_transitions() {
+        // Normal path: watches added, hook succeeds -> no fallback timer, no extra status event
+        assert_eq!(
+            resolve_mouse_hook_transition(true, false, false, Some(true)),
+            MouseHookAction::HookActive {
+                stop_fallback_timer: false,
+                emit_recovered: false,
+            }
+        );
+
+        // Failure path: watches added, hook returns NULL -> start fallback timer and emit status once
+        assert_eq!(
+            resolve_mouse_hook_transition(true, false, false, Some(false)),
+            MouseHookAction::FallbackPolling {
+                start_fallback_timer: true,
+                emit_failed: true,
+            }
+        );
+
+        // Repeated failure while fallback already running -> keep timer running without log spam
+        assert_eq!(
+            resolve_mouse_hook_transition(true, false, true, Some(false)),
+            MouseHookAction::FallbackPolling {
+                start_fallback_timer: false,
+                emit_failed: false,
+            }
+        );
+
+        // Recovery path: subsequent hook install succeeds -> stop fallback timer and emit active
+        assert_eq!(
+            resolve_mouse_hook_transition(true, false, true, Some(true)),
+            MouseHookAction::HookActive {
+                stop_fallback_timer: true,
+                emit_recovered: true,
+            }
+        );
+
+        // Watches cleared while in fallback -> stop fallback timer immediately
+        assert_eq!(
+            resolve_mouse_hook_transition(false, false, true, None),
+            MouseHookAction::Idle {
+                unhook: false,
+                stop_fallback_timer: true,
+            }
+        );
+
+        // Watches cleared while hook active -> unhook cleanly, no fallback timer touched
+        assert_eq!(
+            resolve_mouse_hook_transition(false, true, false, None),
+            MouseHookAction::Idle {
+                unhook: true,
+                stop_fallback_timer: false,
+            }
         );
     }
 

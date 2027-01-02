@@ -12,7 +12,8 @@ mod win32_host {
     use std::thread;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_TIMEOUT, WPARAM,
+        CloseHandle, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_TIMEOUT,
+        WPARAM,
     };
     use windows_sys::Win32::Graphics::Gdi::RedrawWindow;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -36,15 +37,17 @@ mod win32_host {
 
     use crate::protocol::{
         evaluate_host_nchittest, evaluate_mini_window_hit_test, evaluate_overlay_hit_test,
-        format_event, is_valid_surface_rect, parse_command, show_window_command, HitRect,
-        HostCommand, HostEvent, LaunchMode, MiniWindowHitOutcome, OverlayHitConfig,
-        OverlayHitOutcome, HOST_WINDOW_CAPTION, HOST_WINDOW_STYLE, LIVENESS_INTERVAL_MS,
-        REDRAW_FLAGS, SWP_NOACTIVATE_FLAG, SW_HIDE_CMD, SW_SHOWNA_CMD,
+        format_event, is_valid_surface_rect, parse_command, resolve_mouse_hook_transition,
+        show_window_command, HitRect, HostCommand, HostEvent, LaunchMode, MiniWindowHitOutcome,
+        MouseHookAction, OverlayHitConfig, OverlayHitOutcome, FALLBACK_POLL_INTERVAL_MS,
+        HOST_WINDOW_CAPTION, HOST_WINDOW_STYLE, LIVENESS_INTERVAL_MS, REDRAW_FLAGS,
+        SWP_NOACTIVATE_FLAG, SW_HIDE_CMD, SW_SHOWNA_CMD,
     };
 
     const WM_APP_DRAIN_COMMANDS: u32 = WM_APP + 1;
     const WM_APP_CURSOR_EVENT: u32 = WM_APP + 2;
     const LIVENESS_TIMER_ID: usize = 1;
+    const FALLBACK_POLL_TIMER_ID: usize = 2;
     const STILL_ACTIVE: u32 = 259;
 
     // Global atomic handoff for WH_MOUSE_LL (zero-lock, microsecond callback).
@@ -155,6 +158,7 @@ mod win32_host {
         overlay_watches: HashMap<String, OverlayWatch>,
         mini_watches: HashMap<String, MiniWindowWatch>,
         mouse_hook: HHOOK,
+        fallback_timer_active: bool,
         exiting: bool,
     }
 
@@ -166,19 +170,104 @@ mod win32_host {
             let _ = stdout.flush();
         }
 
+        fn stop_fallback_timer(&mut self, dispatcher_hwnd: HWND) {
+            if self.fallback_timer_active {
+                unsafe {
+                    KillTimer(dispatcher_hwnd, FALLBACK_POLL_TIMER_ID);
+                }
+                self.fallback_timer_active = false;
+            }
+        }
+
         fn ensure_mouse_hook(&mut self, dispatcher_hwnd: HWND) {
             let need_hook = !self.overlay_watches.is_empty() || !self.mini_watches.is_empty();
-            unsafe {
-                if need_hook && self.mouse_hook.is_null() {
+            let hook_installed = !self.mouse_hook.is_null();
+            let mut install_error: Option<u32> = None;
+
+            let install_succeeded = if need_hook && !hook_installed {
+                unsafe {
                     HOOK_DISPATCHER_HWND.store(dispatcher_hwnd as isize, Ordering::Release);
                     let hinstance = GetModuleHandleW(ptr::null());
-                    self.mouse_hook =
+                    let hook =
                         SetWindowsHookExW(WH_MOUSE_LL, Some(low_level_mouse_proc), hinstance, 0);
-                } else if !need_hook && !self.mouse_hook.is_null() {
-                    UnhookWindowsHookEx(self.mouse_hook);
-                    self.mouse_hook = ptr::null_mut();
-                    HOOK_DISPATCHER_HWND.store(0, Ordering::Release);
-                    CURSOR_EVENT_PENDING.store(false, Ordering::Release);
+                    if !hook.is_null() {
+                        self.mouse_hook = hook;
+                        Some(true)
+                    } else {
+                        install_error = Some(GetLastError());
+                        HOOK_DISPATCHER_HWND.store(0, Ordering::Release);
+                        CURSOR_EVENT_PENDING.store(false, Ordering::Release);
+                        Some(false)
+                    }
+                }
+            } else {
+                None
+            };
+
+            match resolve_mouse_hook_transition(
+                need_hook,
+                hook_installed,
+                self.fallback_timer_active,
+                install_succeeded,
+            ) {
+                MouseHookAction::HookActive {
+                    stop_fallback_timer,
+                    emit_recovered,
+                } => {
+                    if stop_fallback_timer {
+                        self.stop_fallback_timer(dispatcher_hwnd);
+                    }
+                    if emit_recovered {
+                        self.emit(&HostEvent::HookStatus {
+                            hook_status: "active",
+                            fallback_polling: false,
+                            win32_error: None,
+                        });
+                    }
+                }
+                MouseHookAction::FallbackPolling {
+                    start_fallback_timer,
+                    emit_failed,
+                } => {
+                    if start_fallback_timer {
+                        unsafe {
+                            SetTimer(
+                                dispatcher_hwnd,
+                                FALLBACK_POLL_TIMER_ID,
+                                FALLBACK_POLL_INTERVAL_MS,
+                                None,
+                            );
+                        }
+                        self.fallback_timer_active = true;
+                    }
+                    if emit_failed {
+                        let code = install_error.unwrap_or(0);
+                        let _ = writeln!(
+                            io::stderr(),
+                            "SetWindowsHookExW(WH_MOUSE_LL) failed (err={code}); enabling {FALLBACK_POLL_INTERVAL_MS}ms fallback timer"
+                        );
+                        self.emit(&HostEvent::HookStatus {
+                            hook_status: "fallback",
+                            fallback_polling: true,
+                            win32_error: Some(code),
+                        });
+                    }
+                }
+                MouseHookAction::Idle {
+                    unhook,
+                    stop_fallback_timer,
+                } => {
+                    if unhook && !self.mouse_hook.is_null() {
+                        unsafe {
+                            UnhookWindowsHookEx(self.mouse_hook);
+                        }
+                        self.mouse_hook = ptr::null_mut();
+                        HOOK_DISPATCHER_HWND.store(0, Ordering::Release);
+                        CURSOR_EVENT_PENDING.store(false, Ordering::Release);
+                    }
+                    if stop_fallback_timer {
+                        self.stop_fallback_timer(dispatcher_hwnd);
+                    }
                 }
             }
         }
@@ -305,6 +394,7 @@ mod win32_host {
                 }
                 HOOK_DISPATCHER_HWND.store(0, Ordering::Release);
                 CURSOR_EVENT_PENDING.store(false, Ordering::Release);
+                self.stop_fallback_timer(dispatcher_hwnd);
                 KillTimer(dispatcher_hwnd, LIVENESS_TIMER_ID);
                 if !self.host_hwnd.is_null() && IsWindow(self.host_hwnd) != 0 {
                     SetWindowLongPtrW(self.host_hwnd, GWLP_USERDATA, 0);
@@ -601,6 +691,19 @@ mod win32_host {
                     state.ensure_mouse_hook(hwnd);
                     return 0;
                 }
+                WM_TIMER if wparam == FALLBACK_POLL_TIMER_ID => {
+                    if !state.mouse_hook.is_null()
+                        || (state.overlay_watches.is_empty() && state.mini_watches.is_empty())
+                    {
+                        state.stop_fallback_timer(hwnd);
+                        return 0;
+                    }
+                    state.evaluate_watches();
+                    if state.overlay_watches.is_empty() && state.mini_watches.is_empty() {
+                        state.stop_fallback_timer(hwnd);
+                    }
+                    return 0;
+                }
                 WM_TIMER if wparam == LIVENESS_TIMER_ID => {
                     let parent_dead = !state.parent_process.is_alive();
                     let surface_dead = !state.is_helper_mode
@@ -719,6 +822,7 @@ mod win32_host {
                 overlay_watches: HashMap::new(),
                 mini_watches: HashMap::new(),
                 mouse_hook: ptr::null_mut(),
+                fallback_timer_active: false,
                 exiting: false,
             });
             let state_ptr: *mut HostState = &mut *state;
@@ -781,6 +885,7 @@ mod win32_host {
                 state.mouse_hook = ptr::null_mut();
             }
             HOOK_DISPATCHER_HWND.store(0, Ordering::Release);
+            state.stop_fallback_timer(dispatcher_hwnd);
             KillTimer(dispatcher_hwnd, LIVENESS_TIMER_ID);
             SetWindowLongPtrW(dispatcher_hwnd, GWLP_USERDATA, 0);
             if !state.host_hwnd.is_null() && IsWindow(state.host_hwnd) != 0 {
