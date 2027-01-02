@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Check, Clock3, Download } from "lucide-react";
 import type { Progress } from "../../../shared/types";
 import type {
@@ -15,12 +15,13 @@ import {
   novelDownloadLabel,
 } from "../../../shared/novelDownloads";
 import { IconButton } from "../components";
-import NovelViewer from "../NovelViewer";
 import { ReadingDetailHero, ReadingDetailSkeleton } from "../ReadingHub";
 import { act, useApp } from "../store";
 import { api, type NovelLibraryKey } from "./shared";
 import { useOnlineNovelsStore } from "./store";
 import styles from "./OnlineNovels.module.css";
+
+const NovelViewer = lazy(() => import("../NovelViewer"));
 
 export default function NovelDetail({
   novelRef,
@@ -388,17 +389,25 @@ export default function NovelDetail({
       {chapterId && (
         <div className="novel-reader-surface viewer viewer-novel">
           {reading ? (
-            <NovelViewer
-              key={reading.item.id}
-              item={reading.item}
-              close={back}
-              online={{
-                details: reading.details,
-                bookmarks: reading.bookmarks,
-                chapterId: reading.item.onlineNovelRef!.chapterId,
-                navigateChapter: read,
-              }}
-            />
+            <Suspense
+              fallback={
+                <div className={styles.readerPending}>
+                  <p role="status">正在加载阅读器…</p>
+                </div>
+              }
+            >
+              <NovelViewer
+                key={reading.item.id}
+                item={reading.item}
+                close={back}
+                online={{
+                  details: reading.details,
+                  bookmarks: reading.bookmarks,
+                  chapterId: reading.item.onlineNovelRef!.chapterId,
+                  navigateChapter: read,
+                }}
+              />
+            </Suspense>
           ) : (
             <div className={styles.readerPending}>
               <button className="button secondary" onClick={back}>

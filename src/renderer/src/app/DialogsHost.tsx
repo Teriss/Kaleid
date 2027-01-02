@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import {
   ArrowUpRight,
   BookmarkPlus,
@@ -19,7 +20,6 @@ import {
   X,
 } from "lucide-react";
 import type { BrowseMemory } from "../../../shared/types";
-import ComicLibraryPanel from "../ComicLibraryPanel";
 import {
   Cover,
   IconButton,
@@ -29,12 +29,14 @@ import {
   typeInfo,
 } from "../components";
 import { isRemote } from "../music/catalog";
-import SettingsPanel from "../SettingsPanel";
 import { act, report, useApp, usePlayback } from "../store";
 import { LAYOUTS, renameBaseName } from "./types";
 import type { LibrarySession } from "./useLibrarySession";
 import type { MediaActions } from "./useMediaActions";
 import type { NavigationController } from "./useNavigationController";
+
+const ComicLibraryPanel = lazy(() => import("../ComicLibraryPanel"));
+const SettingsPanel = lazy(() => import("../SettingsPanel"));
 
 interface DialogsHostProps {
   nav: NavigationController;
@@ -352,14 +354,16 @@ export default function DialogsHost({
         </Modal>
       )}
       {comicOrganizer !== undefined && (
-        <ComicLibraryPanel
-          initialItem={comicOrganizer ?? undefined}
-          close={() => actions.setComicOrganizer(undefined)}
-          onRead={(item) => {
-            actions.setComicOrganizer(undefined);
-            void actions.open(item, 0).catch(report);
-          }}
-        />
+        <Suspense fallback={null}>
+          <ComicLibraryPanel
+            initialItem={comicOrganizer ?? undefined}
+            close={() => actions.setComicOrganizer(undefined)}
+            onRead={(item) => {
+              actions.setComicOrganizer(undefined);
+              void actions.open(item, 0).catch(report);
+            }}
+          />
+        </Suspense>
       )}
       {overlay === "libraries" && (
         <Modal
@@ -584,11 +588,13 @@ export default function DialogsHost({
         </Modal>
       )}
       {overlay === "settings" && (
-        <SettingsPanel
-          close={nav.closeOverlay}
-          section={settingsSection}
-          onSectionChange={nav.setSettingsSection}
-        />
+        <Suspense fallback={null}>
+          <SettingsPanel
+            close={nav.closeOverlay}
+            section={settingsSection}
+            onSectionChange={nav.setSettingsSection}
+          />
+        </Suspense>
       )}
       {createType && (
         <LibraryModal

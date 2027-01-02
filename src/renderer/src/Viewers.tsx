@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -9,12 +9,13 @@ import {
   RotateCw,
   Expand,
 } from "lucide-react";
-import VideoPlayer from "./VideoPlayer";
 import type { MediaItem } from "../../shared/types";
 import { IconButton } from "./components";
 import { act, report, resource, useApp } from "./store";
-import NovelViewer from "./NovelViewer";
-import ComicViewer from "./ComicViewer";
+
+const VideoPlayer = lazy(() => import("./VideoPlayer"));
+const NovelViewer = lazy(() => import("./NovelViewer"));
+const ComicViewer = lazy(() => import("./ComicViewer"));
 
 export default function Viewer({
   item,
@@ -79,22 +80,26 @@ export default function Viewer({
   }
   if (item.type === "video")
     return (
-      <VideoPlayer
-        item={item}
-        autoPlay={!passive}
-        close={close}
-        switchItem={switchItem}
-        sort={videoSort}
-      />
+      <Suspense fallback={null}>
+        <VideoPlayer
+          item={item}
+          autoPlay={!passive}
+          close={close}
+          switchItem={switchItem}
+          sort={videoSort}
+        />
+      </Suspense>
     );
   if (item.type === "comic")
     return (
-      <ComicViewer
-        key={item.id}
-        item={item}
-        close={close}
-        switchItem={switchItem}
-      />
+      <Suspense fallback={null}>
+        <ComicViewer
+          key={item.id}
+          item={item}
+          close={close}
+          switchItem={switchItem}
+        />
+      </Suspense>
     );
   return (
     <div
@@ -133,7 +138,9 @@ export default function Viewer({
         />
       )}
       {item.type === "novel" && (
-        <NovelViewer key={item.id} item={item} close={close} />
+        <Suspense fallback={null}>
+          <NovelViewer key={item.id} item={item} close={close} />
+        </Suspense>
       )}
     </div>
   );

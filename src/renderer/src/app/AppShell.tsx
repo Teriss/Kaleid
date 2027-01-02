@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import {
   ChevronLeft,
   FolderOpen,
@@ -18,8 +19,6 @@ import MusicQuickPanel from "../music/MusicQuickPanel";
 import Player from "../Player";
 import { act, useApp, usePlayback } from "../store";
 import VideoExportTasks from "../VideoExportTasks";
-import VideoPlayer from "../VideoPlayer";
-import Viewer from "../Viewers";
 import { buildContentNavigation } from "./ContentNavigationBar";
 import DialogsHost from "./DialogsHost";
 import MediaViewport from "./MediaViewport";
@@ -27,6 +26,9 @@ import styles from "./AppShell.module.css";
 import type { LibrarySession } from "./useLibrarySession";
 import type { MediaActions } from "./useMediaActions";
 import type { NavigationController } from "./useNavigationController";
+
+const VideoPlayer = lazy(() => import("../VideoPlayer"));
+const Viewer = lazy(() => import("../Viewers"));
 
 interface AppShellProps {
   nav: NavigationController;
@@ -278,97 +280,101 @@ export default function AppShell({ nav, session, actions }: AppShellProps) {
         }
       />
       {actions.activeVideo && (
-        <VideoPlayer
-          item={actions.activeVideo}
-          autoPlay={!actions.viewer?.historyRestore}
-          sort={actions.videoPlayback?.sort ?? memory.sort}
-          floating={!actions.inlineVideo}
-          floatingReason={actions.videoPiPReason}
-          sharedSessionId={
-            actions.cardVideo?.expanded &&
-            actions.cardVideo.item.id === actions.activeVideo.id
-              ? actions.cardVideo.id
-              : undefined
-          }
-          leave={() => {
-            if (actions.returnToCard()) return;
-            if (actions.cardVideoRef.current) {
-              actions.stopCardPlayback();
-              actions.setViewer(null);
-              return;
+        <Suspense fallback={null}>
+          <VideoPlayer
+            item={actions.activeVideo}
+            autoPlay={!actions.viewer?.historyRestore}
+            sort={actions.videoPlayback?.sort ?? memory.sort}
+            floating={!actions.inlineVideo}
+            floatingReason={actions.videoPiPReason}
+            sharedSessionId={
+              actions.cardVideo?.expanded &&
+              actions.cardVideo.item.id === actions.activeVideo.id
+                ? actions.cardVideo.id
+                : undefined
             }
-            if (settings.videoAutoPictureInPicture) {
-              actions.setVideoPiPReason("automatic");
+            leave={() => {
+              if (actions.returnToCard()) return;
+              if (actions.cardVideoRef.current) {
+                actions.stopCardPlayback();
+                actions.setViewer(null);
+                return;
+              }
+              if (settings.videoAutoPictureInPicture) {
+                actions.setVideoPiPReason("automatic");
+                nav.presentationSnapshot.current ??= nav.snapshotRef.current();
+                actions.setViewer(null);
+              } else {
+                actions.setVideoPlayback(null);
+                const original = nav.presentationSnapshot.current;
+                if (original && !original.viewer) actions.closeViewerDirect();
+                else actions.closeViewer();
+                nav.presentationSnapshot.current = null;
+              }
+            }}
+            minimize={() => {
+              actions.setVideoPiPReason("manual");
               nav.presentationSnapshot.current ??= nav.snapshotRef.current();
               actions.setViewer(null);
-            } else {
+            }}
+            restore={() => {
+              actions.setVideoPiPReason(undefined);
+              nav.presentationSnapshot.current ??= nav.snapshotRef.current();
+              actions.setViewer({ item: actions.activeVideo!, index: 0 });
+            }}
+            close={() => {
+              if (actions.cardVideoRef.current) {
+                actions.stopCardPlayback();
+                actions.setViewer(null);
+                return;
+              }
               actions.setVideoPlayback(null);
               const original = nav.presentationSnapshot.current;
-              if (original && !original.viewer) actions.closeViewerDirect();
-              else actions.closeViewer();
+              if (actions.inlineVideo) {
+                if (original && !original.viewer) actions.closeViewerDirect();
+                else actions.closeViewer();
+              } else if (original?.viewer) actions.closeViewer();
               nav.presentationSnapshot.current = null;
-            }
-          }}
-          minimize={() => {
-            actions.setVideoPiPReason("manual");
-            nav.presentationSnapshot.current ??= nav.snapshotRef.current();
-            actions.setViewer(null);
-          }}
-          restore={() => {
-            actions.setVideoPiPReason(undefined);
-            nav.presentationSnapshot.current ??= nav.snapshotRef.current();
-            actions.setViewer({ item: actions.activeVideo!, index: 0 });
-          }}
-          close={() => {
-            if (actions.cardVideoRef.current) {
-              actions.stopCardPlayback();
-              actions.setViewer(null);
-              return;
-            }
-            actions.setVideoPlayback(null);
-            const original = nav.presentationSnapshot.current;
-            if (actions.inlineVideo) {
-              if (original && !original.viewer) actions.closeViewerDirect();
-              else actions.closeViewer();
-            } else if (original?.viewer) actions.closeViewer();
-            nav.presentationSnapshot.current = null;
-          }}
-          switchItem={(item) => {
-            actions.cardVideoRef.current = null;
-            actions.setCardVideo(null);
-            nav.presentationSnapshot.current ??= nav.snapshotRef.current();
-            actions.setVideoPlayback({
-              item,
-              sort: actions.videoPlayback?.sort ?? memory.sort,
-            });
-            if (actions.inlineVideo) actions.setViewer({ item, index: 0 });
-          }}
-        />
+            }}
+            switchItem={(item) => {
+              actions.cardVideoRef.current = null;
+              actions.setCardVideo(null);
+              nav.presentationSnapshot.current ??= nav.snapshotRef.current();
+              actions.setVideoPlayback({
+                item,
+                sort: actions.videoPlayback?.sort ?? memory.sort,
+              });
+              if (actions.inlineVideo) actions.setViewer({ item, index: 0 });
+            }}
+          />
+        </Suspense>
       )}
       {actions.viewer && actions.viewer.item.type !== "video" && (
-        <Viewer
-          videoSort={memory.sort}
-          item={actions.viewer.item}
-          passive={actions.viewer.historyRestore}
-          items={actions.viewer.source?.cachedItems() ?? loadedItems}
-          close={actions.closeViewer}
-          switchItem={(item) =>
-            actions.setViewer({
-              ...actions.viewer!,
-              item,
-              historyRestore: false,
-            })
-          }
-          navigation={
-            actions.viewer.source
-              ? {
-                  index: actions.viewer.index,
-                  total: actions.viewer.source.total,
-                  step: actions.stepViewer,
-                }
-              : undefined
-          }
-        />
+        <Suspense fallback={null}>
+          <Viewer
+            videoSort={memory.sort}
+            item={actions.viewer.item}
+            passive={actions.viewer.historyRestore}
+            items={actions.viewer.source?.cachedItems() ?? loadedItems}
+            close={actions.closeViewer}
+            switchItem={(item) =>
+              actions.setViewer({
+                ...actions.viewer!,
+                item,
+                historyRestore: false,
+              })
+            }
+            navigation={
+              actions.viewer.source
+                ? {
+                    index: actions.viewer.index,
+                    total: actions.viewer.source.total,
+                    step: actions.stepViewer,
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
       )}
       <VideoExportTasks />
       {toast && (

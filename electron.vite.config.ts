@@ -60,6 +60,27 @@ export default defineConfig({
           index: resolve("src/renderer/index.html"),
           musicMini: resolve("src/renderer/music-mini.html"),
         },
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: "react-vendor",
+                priority: 40,
+                test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              },
+              {
+                name: "state-vendor",
+                priority: 35,
+                test: /[\\/]node_modules[\\/](@tanstack|zustand)[\\/]/,
+              },
+              {
+                name: "motion-vendor",
+                priority: 30,
+                test: /[\\/]node_modules[\\/](framer-motion|motion-dom|motion-utils|animejs)[\\/]/,
+              },
+            ],
+          },
+        },
       },
     },
   },

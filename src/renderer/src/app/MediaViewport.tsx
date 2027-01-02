@@ -1,25 +1,32 @@
+import { lazy, Suspense, type ReactNode } from "react";
 import { FolderOpen, LoaderCircle, Plus } from "lucide-react";
-import type { ReactNode } from "react";
 import type { MediaItem, MediaType } from "../../../shared/types";
 import { typeInfo } from "../components";
-import ArchiveShelf from "../layouts/ArchiveShelf";
 import BravaisWall from "../layouts/BravaisWall";
 import { ContentNavigationContext } from "../layouts/ContentNavigation";
-import HorizontalGallery from "../layouts/HorizontalGallery";
-import LibraryCarousel from "../layouts/LibraryCarousel";
-import PhotoLightbox from "../layouts/PhotoLightbox";
-import RecordCrate from "../layouts/RecordCrate";
-import ScreeningRoom from "../layouts/ScreeningRoom";
-import SpatialGrid from "../layouts/SpatialGrid";
 import StandardGrid from "../layouts/StandardGrid";
 import { collectionLocation } from "../music/catalog";
-import OnlineComics from "../OnlineComics";
-import OnlineNovels from "../OnlineNovels";
 import { useApp, usePlayback } from "../store";
 import type { ContextMenuTriggerEvent } from "./types";
 import type { LibrarySession } from "./useLibrarySession";
 import type { MediaActions } from "./useMediaActions";
 import type { NavigationController } from "./useNavigationController";
+
+const ArchiveShelf = lazy(() => import("../layouts/ArchiveShelf"));
+const HorizontalGallery = lazy(() => import("../layouts/HorizontalGallery"));
+const LibraryCarousel = lazy(() => import("../layouts/LibraryCarousel"));
+const PhotoLightbox = lazy(() => import("../layouts/PhotoLightbox"));
+const RecordCrate = lazy(() => import("../layouts/RecordCrate"));
+const ScreeningRoom = lazy(() => import("../layouts/ScreeningRoom"));
+const SpatialGrid = lazy(() => import("../layouts/SpatialGrid"));
+const OnlineComics = lazy(() => import("../OnlineComics"));
+const OnlineNovels = lazy(() => import("../OnlineNovels"));
+
+const viewportLoadingFallback = (
+  <div className="scene-loading">
+    <LoaderCircle size={21} className="spin" />
+  </div>
+);
 
 interface MediaViewportProps {
   nav: NavigationController;
@@ -184,41 +191,55 @@ export default function MediaViewport({
 
   if (booted && scope.view === "novel") {
     return (
-      <OnlineNovels
-        scope={scope}
-        navigate={(next, mode = "root") =>
-          nav.navigate(next, true, false, mode)
-        }
-        onBack={nav.popParentPage}
-        resumeSearch={() => nav.resumeSearch("novel")}
-        memory={memory}
-        remember={nav.remember}
-        local={() =>
-          nav.navigate({ view: "libraries", type: "novel" }, true, false, "push")
-        }
-        openLocal={(item) => void actions.open(item, 0)}
-        openLayout={() => nav.setOverlay("layout")}
-      />
+      <Suspense fallback={viewportLoadingFallback}>
+        <OnlineNovels
+          scope={scope}
+          navigate={(next, mode = "root") =>
+            nav.navigate(next, true, false, mode)
+          }
+          onBack={nav.popParentPage}
+          resumeSearch={() => nav.resumeSearch("novel")}
+          memory={memory}
+          remember={nav.remember}
+          local={() =>
+            nav.navigate(
+              { view: "libraries", type: "novel" },
+              true,
+              false,
+              "push",
+            )
+          }
+          openLocal={(item) => void actions.open(item, 0)}
+          openLayout={() => nav.setOverlay("layout")}
+        />
+      </Suspense>
     );
   }
 
   if (booted && scope.view === "comic") {
     return (
-      <OnlineComics
-        scope={scope}
-        navigate={(next, mode = "root") =>
-          nav.navigate(next, true, false, mode)
-        }
-        onBack={nav.popParentPage}
-        resumeSearch={() => nav.resumeSearch("comic")}
-        memory={memory}
-        remember={nav.remember}
-        local={() =>
-          nav.navigate({ view: "libraries", type: "comic" }, true, false, "push")
-        }
-        openLocal={(item) => void actions.open(item, 0)}
-        openLayout={() => nav.setOverlay("layout")}
-      />
+      <Suspense fallback={viewportLoadingFallback}>
+        <OnlineComics
+          scope={scope}
+          navigate={(next, mode = "root") =>
+            nav.navigate(next, true, false, mode)
+          }
+          onBack={nav.popParentPage}
+          resumeSearch={() => nav.resumeSearch("comic")}
+          memory={memory}
+          remember={nav.remember}
+          local={() =>
+            nav.navigate(
+              { view: "libraries", type: "comic" },
+              true,
+              false,
+              "push",
+            )
+          }
+          openLocal={(item) => void actions.open(item, 0)}
+          openLayout={() => nav.setOverlay("layout")}
+        />
+      </Suspense>
     );
   }
 
@@ -281,27 +302,29 @@ export default function MediaViewport({
         aria-label={`${typeInfo((scope.type as MediaType) ?? "image").name}媒体库`}
       >
         {["spatial", "carousel"].includes(memory.layout) ? (
-          <LibraryCarousel
-            memory={memory}
-            remember={nav.remember}
-            reducedMotion={settings.reducedMotion}
-            libraries={libraries.filter((lib) => lib.type === scope.type)}
-            open={(lib) =>
-              nav.navigate(
-                {
-                  view: "library",
-                  libraryId: lib.id,
-                  type: lib.type,
-                },
-                true,
-                false,
-                "push",
-              )
-            }
-            create={() =>
-              nav.setCreateType((scope.type as MediaType) ?? "image")
-            }
-          />
+          <Suspense fallback={viewportLoadingFallback}>
+            <LibraryCarousel
+              memory={memory}
+              remember={nav.remember}
+              reducedMotion={settings.reducedMotion}
+              libraries={libraries.filter((lib) => lib.type === scope.type)}
+              open={(lib) =>
+                nav.navigate(
+                  {
+                    view: "library",
+                    libraryId: lib.id,
+                    type: lib.type,
+                  },
+                  true,
+                  false,
+                  "push",
+                )
+              }
+              create={() =>
+                nav.setCreateType((scope.type as MediaType) ?? "image")
+              }
+            />
+          </Suspense>
         ) : (
           <>
             {libraries
@@ -407,23 +430,35 @@ export default function MediaViewport({
           <BravaisWall {...layoutProps} />
         </ContentNavigationContext.Provider>
       ) : memory.layout === "spatial" || memory.layout === "carousel" ? (
-        <SpatialGrid
-          {...layoutProps}
-          forceCarousel={memory.layout === "carousel"}
-        />
+        <Suspense fallback={viewportLoadingFallback}>
+          <SpatialGrid
+            {...layoutProps}
+            forceCarousel={memory.layout === "carousel"}
+          />
+        </Suspense>
       ) : memory.layout === "gallery" || memory.layout === "verticalGallery" ? (
-        <HorizontalGallery
-          {...layoutProps}
-          vertical={memory.layout === "verticalGallery"}
-        />
+        <Suspense fallback={viewportLoadingFallback}>
+          <HorizontalGallery
+            {...layoutProps}
+            vertical={memory.layout === "verticalGallery"}
+          />
+        </Suspense>
       ) : memory.layout === "archiveShelf" ? (
-        <ArchiveShelf {...layoutProps} />
+        <Suspense fallback={viewportLoadingFallback}>
+          <ArchiveShelf {...layoutProps} />
+        </Suspense>
       ) : memory.layout === "recordCrate" ? (
-        <RecordCrate {...layoutProps} />
+        <Suspense fallback={viewportLoadingFallback}>
+          <RecordCrate {...layoutProps} />
+        </Suspense>
       ) : memory.layout === "screeningRoom" ? (
-        <ScreeningRoom {...layoutProps} />
+        <Suspense fallback={viewportLoadingFallback}>
+          <ScreeningRoom {...layoutProps} />
+        </Suspense>
       ) : memory.layout === "photoLightbox" ? (
-        <PhotoLightbox {...layoutProps} />
+        <Suspense fallback={viewportLoadingFallback}>
+          <PhotoLightbox {...layoutProps} />
+        </Suspense>
       ) : (
         <StandardGrid {...layoutProps} />
       )}

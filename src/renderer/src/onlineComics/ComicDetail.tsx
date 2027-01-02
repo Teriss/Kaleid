@@ -1,4 +1,4 @@
-import { useEffect, useState, type MutableRefObject } from "react";
+import { lazy, Suspense, useEffect, useState, type MutableRefObject } from "react";
 import {
   ArrowLeft,
   BookmarkPlus,
@@ -20,7 +20,6 @@ import { formatOnlineComicError as formatComicError } from "../../../shared/onli
 import { IconButton } from "../components";
 import ComicPreviews from "../ComicPreviews";
 import type { ComicPreviewSession } from "../comicPreviewSession";
-import ComicViewer from "../ComicViewer";
 import {
   ReadingDetailHero,
   ReadingDetailSkeleton as ComicDetailSkeleton,
@@ -644,33 +643,37 @@ export function ComicReaderSurface({
   go(patch: Partial<BrowseLocation>, mode?: NavigationMode): void;
 }) {
   return (
-    <ComicViewer
-      key={`${reader.id}:${scope.comicInitialPage ?? "resume"}`}
-      item={reader}
-      initialPage={scope.comicInitialPage}
-      close={() => {
-        if (!onBack())
+    <Suspense fallback={null}>
+      <LazyComicViewer
+        key={`${reader.id}:${scope.comicInitialPage ?? "resume"}`}
+        item={reader}
+        initialPage={scope.comicInitialPage}
+        close={() => {
+          if (!onBack())
+            go(
+              {
+                providerId: scope.providerId,
+                remoteId: scope.remoteId,
+                remoteKind: "comic",
+              },
+              "replace",
+            );
+        }}
+        switchItem={(item) => {
+          const ref = item.remoteData!.comicRef;
           go(
             {
-              providerId: scope.providerId,
-              remoteId: scope.remoteId,
-              remoteKind: "comic",
+              providerId: ref.sourceId,
+              remoteId: ref.comicId,
+              remoteKind: "chapter",
+              comicChapterId: ref.chapterId,
             },
             "replace",
           );
-      }}
-      switchItem={(item) => {
-        const ref = item.remoteData!.comicRef;
-        go(
-          {
-            providerId: ref.sourceId,
-            remoteId: ref.comicId,
-            remoteKind: "chapter",
-            comicChapterId: ref.chapterId,
-          },
-          "replace",
-        );
-      }}
-    />
+        }}
+      />
+    </Suspense>
   );
 }
+
+const LazyComicViewer = lazy(() => import("../ComicViewer"));
