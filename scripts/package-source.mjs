@@ -18,7 +18,7 @@ async function collect(target, optional = false) {
       await fs.readFile(target),
     );
 }
-const optionalEntries = new Set([]);
+const optionalEntries = new Set(["tests/e2e"]);
 for (const name of [
   ".gitattributes",
   "src",
@@ -38,6 +38,7 @@ for (const name of [
   "native/video-host/tests",
   "scripts",
   "tests/unit",
+  "tests/e2e",
   "build/kaleid-icon.png",
   "vendor",
   "docs",

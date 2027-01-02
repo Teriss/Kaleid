@@ -36,7 +36,7 @@
   /* Legacy short aliases */
   --muted: var(--app-muted);
   --accent: var(--app-text);
-  --line: var(--app-line);
+  --line: rgb(var(--ui-highlight) / 0.055);
 
   /* Typography */
   --font-sans: Inter, "Segoe UI", "Microsoft YaHei UI", sans-serif;

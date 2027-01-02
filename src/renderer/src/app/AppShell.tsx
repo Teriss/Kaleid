@@ -379,7 +379,7 @@ export default function AppShell({ nav, session, actions }: AppShellProps) {
       <VideoExportTasks />
       {toast && (
         <div
-          className={`toast ${styles.toast}${toastKind === "error" ? ` error ${styles.toastError}` : toastKind ? ` ${toastKind}` : ""}`}
+          className={`toast ${styles.toast}${toastKind === "error" ? ` ${styles.toastError}` : ""}`}
           role="status"
         >
           <span>{toast}</span>

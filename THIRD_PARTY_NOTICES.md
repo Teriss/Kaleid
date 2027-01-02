@@ -100,7 +100,7 @@ Kaleid 在 `native/` Rust 工作区构建三个本地二进制组件（自身源
 - `rquickjs` 及内嵌 QuickJS C 引擎（MIT）：原生 QuickJS 沙箱脚本执行引擎。
 - `scraper`、`ego-tree`、`html5ever`、`selectors` 等 HTML/CSS 解析组件（ISC / MIT / Apache-2.0 / MPL-2.0 兼容子依赖）。
 - `image`、`fast_image_resize`（MIT OR Apache-2.0）：图片解码、校验与反混淆切图处理。
-- `encoding_rs`（Apache-2.0 OR MIT）、`flate2`、`base64`、`hex`、`url`、`uuid`、`rand`、`thiserror`、`serde`、`serde_json`（MIT OR Apache-2.0）。
+- `encoding_rs`（`(Apache-2.0 OR MIT) AND BSD-3-Clause`）、`flate2`、`base64`、`hex`、`url`、`uuid`、`rand`、`thiserror`、`serde`、`serde_json`（MIT OR Apache-2.0）。
 - RustCrypto 系列（`aes`、`cbc`、`ecb`、`cfb-mode`、`ofb`、`cipher`、`hmac`、`md-5`、`sha1`、`sha2`、`rsa`；MIT OR Apache-2.0）：脚本源加解密与摘要接口。
 
 ### `kaleid-native.node`（`native/kaleid-native` + `native/kaleid-core`）
@@ -110,6 +110,7 @@ Kaleid 在 `native/` Rust 工作区构建三个本地二进制组件（自身源
 - `lofty`（MIT OR Apache-2.0）：本地音频元数据与内嵌封面解析。
 - `zip`（MIT）、`sevenz-rust`（Apache-2.0）：本地 ZIP / CBZ / 7z / CB7 归档索引与读取。
 - `image`、`fast_image_resize`、`serde`、`serde_json`、`thiserror`（MIT OR Apache-2.0）：高速图片尺寸探针与缩略图生成。
+- 注：`kaleid-core` 中的公共依赖（如 `flate2`、`base64`、`hex`、`encoding_rs`、`url`、`uuid`、`rand`、`image`、`fast_image_resize`、`serde`、`serde_json`、`thiserror` 等）会随 `kaleid-core` 同时静态链接进入 `kaleid-script-host.exe` 与 `kaleid-native.node`。
 
 ## 其他前端与 Node 依赖
 

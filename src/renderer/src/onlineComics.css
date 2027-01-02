@@ -1225,16 +1225,6 @@
   .online-comics {
     padding: 80px 20px 16px;
   }
-  .online-detail-heading {
-    align-items: flex-start;
-    gap: 16px;
-  }
-  .online-detail-heading > img {
-    width: 100px;
-  }
-  .online-detail-heading h1 {
-    font-size: 20px;
-  }
   .comic-detail-hero {
     align-items: flex-start;
     gap: 16px;
@@ -1773,19 +1763,6 @@
   font-size: 12px;
 }
 @media (max-width: 800px) {
-  .comic-detail-toolbar:has(.comic-download-source-tabs) {
-    flex-wrap: wrap;
-  }
-  .comic-download-source-tabs {
-    order: 5;
-    flex: 1 1 100%;
-  }
-  .comic-download-search {
-    margin-left: auto;
-  }
-  .comic-download-search input {
-    width: min(52vw, 280px);
-  }
   .comic-search-panel {
     top: 40px;
     left: 12px;

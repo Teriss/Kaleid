@@ -69,3 +69,22 @@
   font: inherit;
   cursor: pointer;
 }
+
+@media (max-width: 800px) {
+  :global(.comic-detail-toolbar):has(.sourceTabs) {
+    flex-wrap: wrap;
+  }
+
+  .sourceTabs {
+    order: 5;
+    flex: 1 1 100%;
+  }
+
+  .search {
+    margin-left: auto;
+  }
+
+  .search input {
+    width: min(52vw, 280px);
+  }
+}
