@@ -112,6 +112,8 @@ export function useNovelRepositoriesQuery(enabled: boolean) {
   });
 }
 
+const EMPTY_NOVELS: OnlineNovel[] = [];
+
 export function useNovelLibraryListsQuery() {
   const queries = useQueries({
     queries: NOVEL_LIBRARY_KEYS.map((key) => ({
@@ -120,13 +122,16 @@ export function useNovelLibraryListsQuery() {
       staleTime: 0,
     })),
   });
+  const dataTuple = NOVEL_LIBRARY_KEYS.map(
+    (_key, index) => queries[index]?.data ?? EMPTY_NOVELS,
+  );
   return useMemo(() => {
     const lists = {} as Record<NovelLibraryKey, OnlineNovel[]>;
     NOVEL_LIBRARY_KEYS.forEach((key, index) => {
-      lists[key] = queries[index]?.data || [];
+      lists[key] = dataTuple[index];
     });
     return lists;
-  }, [queries]);
+  }, dataTuple);
 }
 
 export function useLocalNovelsQuery() {

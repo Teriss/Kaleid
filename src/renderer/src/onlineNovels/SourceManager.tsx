@@ -17,6 +17,8 @@ import { api, type NovelRepositoryEntry } from "./shared";
 import { useOnlineNovelsStore } from "./store";
 import styles from "./OnlineNovels.module.css";
 
+const EMPTY_NOVEL_REPOSITORIES: string[] = [];
+
 export default function SourceManager({
   active,
   sources,
@@ -50,7 +52,7 @@ export default function SourceManager({
   const bumpRefresh = useOnlineNovelsStore((s) => s.bumpRefresh);
 
   const { data: directory = "" } = useNovelDownloadDirectoryQuery();
-  const { data: sourceRepositories = [] } =
+  const { data: sourceRepositories = EMPTY_NOVEL_REPOSITORIES } =
     useNovelRepositoriesQuery(sourceImportOpen);
 
   const [sourceAddress, setSourceAddress] = useState("");

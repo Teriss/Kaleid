@@ -8,11 +8,14 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { BrowseLocation, NavigationMode } from "../../../shared/navigation";
-import type { BrowseMemory, Progress } from "../../../shared/types";
+import type { BrowseMemory, MediaItem, Progress } from "../../../shared/types";
 import type {
+  NovelDownloadTask,
+  NovelFollowState,
   NovelHubList,
   NovelReaderState,
   NovelSourceId,
+  NovelSourceInfo,
   OnlineNovel,
   OnlineNovelRef,
 } from "../../../shared/onlineNovels";
@@ -41,6 +44,12 @@ import {
   useNovelReaderQuery,
   useNovelSourcesQuery,
 } from "./queries";
+
+const EMPTY_NOVEL_SOURCES: NovelSourceInfo[] = [];
+const EMPTY_NOVEL_TASKS: NovelDownloadTask[] = [];
+const EMPTY_NOVEL_FOLLOWS: NovelFollowState[] = [];
+const EMPTY_LOCAL_NOVELS: MediaItem[] = [];
+const EMPTY_DOWNLOADED_NOVELS: OnlineNovel[] = [];
 
 export function useOnlineNovelsController({
   scope,
@@ -90,11 +99,11 @@ export function useOnlineNovelsController({
     progress: Progress;
   }>();
 
-  const { data: sources = [] } = useNovelSourcesQuery();
-  const { data: tasks = [] } = useNovelDownloadsQuery();
-  const { data: follows = [] } = useNovelFollowingQuery();
+  const { data: sources = EMPTY_NOVEL_SOURCES } = useNovelSourcesQuery();
+  const { data: tasks = EMPTY_NOVEL_TASKS } = useNovelDownloadsQuery();
+  const { data: follows = EMPTY_NOVEL_FOLLOWS } = useNovelFollowingQuery();
   const lists = useNovelLibraryListsQuery();
-  const { data: localItems = [] } = useLocalNovelsQuery();
+  const { data: localItems = EMPTY_LOCAL_NOVELS } = useLocalNovelsQuery();
 
   const hubMutation = useNovelHubMutation(refresh);
   const checkFollowingMutation = useCheckFollowingMutation();
@@ -140,7 +149,7 @@ export function useOnlineNovelsController({
     [tasks, sources],
   );
   const downloadsView = useDownloadedNovelsView({
-    downloadedNovels: lists.downloads || [],
+    downloadedNovels: lists.downloads ?? EMPTY_DOWNLOADED_NOVELS,
     sources,
     tasks,
     section,

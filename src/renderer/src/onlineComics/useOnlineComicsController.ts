@@ -12,6 +12,7 @@ import type { BrowseLocation, NavigationMode } from "../../../shared/navigation"
 import type { BrowseMemory, MediaItem } from "../../../shared/types";
 import type {
   ComicDownloadTask,
+  ComicFollowState,
   ComicHubRef,
   ComicPageSeek,
   ComicSearchPage,
@@ -75,6 +76,15 @@ import {
 import { useComicCoverFlight } from "./useComicCoverFlight";
 import type { ExploreTabInfo } from "./ComicExplore";
 
+const EMPTY_COMIC_SOURCES: ComicSourceInfo[] = [];
+const EMPTY_COMIC_TASKS: ComicDownloadTask[] = [];
+const EMPTY_LATER_REFS: ComicHubRef[] = [];
+const EMPTY_COMIC_FOLLOWS: ComicFollowState[] = [];
+const EMPTY_MEDIA_ITEMS: MediaItem[] = [];
+const EMPTY_HUB_ITEMS: HubCardItem[] = [];
+const EMPTY_COMIC_DETAILS: OnlineComicDetails[] = [];
+const EMPTY_CATEGORY_PARTS: any[] = [];
+
 export function useOnlineComicsController({
   scope,
   navigate,
@@ -125,19 +135,19 @@ export function useOnlineComicsController({
   const setHubMenu = useOnlineComicsStore((s) => s.setHubMenu);
 
   const sourcesQuery = useComicSourcesQuery();
-  const sources = sourcesQuery.data || [];
+  const sources = sourcesQuery.data ?? EMPTY_COMIC_SOURCES;
   const sourcesLoaded = sourcesQuery.isFetched;
-  const { data: tasks = [] } = useComicDownloadsQuery();
-  const { data: laterRefs = [] } = useComicReadLaterRefsQuery();
-  const { data: follows = [] } = useComicFollowingQuery();
-  const { data: onlineHistory = [] } = useComicLibraryQuery("history");
-  const { data: onlineFavorites = [] } = useComicLibraryQuery("shelf");
-  const { data: downloaded = [] } = useComicLibraryQuery("downloads");
-  const { data: localRecent = [] } = useLocalComicRecentQuery();
-  const { data: localFavorites = [] } = useLocalComicFavoritesQuery();
-  const { data: localLibrary = [] } = useLocalComicLibraryQuery();
-  const { data: laterItems = [] } = useComicLaterItemsQuery(laterRefs);
-  const { data: followItems = [] } = useComicFollowItemsQuery(follows);
+  const { data: tasks = EMPTY_COMIC_TASKS } = useComicDownloadsQuery();
+  const { data: laterRefs = EMPTY_LATER_REFS } = useComicReadLaterRefsQuery();
+  const { data: follows = EMPTY_COMIC_FOLLOWS } = useComicFollowingQuery();
+  const { data: onlineHistory = EMPTY_COMICS } = useComicLibraryQuery("history");
+  const { data: onlineFavorites = EMPTY_COMICS } = useComicLibraryQuery("shelf");
+  const { data: downloaded = EMPTY_COMICS } = useComicLibraryQuery("downloads");
+  const { data: localRecent = EMPTY_MEDIA_ITEMS } = useLocalComicRecentQuery();
+  const { data: localFavorites = EMPTY_MEDIA_ITEMS } = useLocalComicFavoritesQuery();
+  const { data: localLibrary = EMPTY_MEDIA_ITEMS } = useLocalComicLibraryQuery();
+  const { data: laterItems = EMPTY_HUB_ITEMS } = useComicLaterItemsQuery(laterRefs);
+  const { data: followItems = EMPTY_COMIC_DETAILS } = useComicFollowItemsQuery(follows);
   const refresh = useRefreshComicHub();
 
   const [cards, setCards] = useState<OnlineComic[]>([]);
@@ -2094,7 +2104,7 @@ export function useOnlineComicsController({
       ? categoryData?.value?.parts
       : undefined) ||
     current?.categories?.parts ||
-    [];
+    EMPTY_CATEGORY_PARTS;
 
   const title =
     {

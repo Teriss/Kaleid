@@ -141,6 +141,8 @@ export function ComicSourceDialogs({ pageKey }: { pageKey: string }) {
   );
 }
 
+const EMPTY_COMIC_REPOSITORIES: string[] = [];
+
 export function SourceImportDialog({
   sources,
   close,
@@ -151,7 +153,8 @@ export function SourceImportDialog({
   refresh(): Promise<void>;
 }) {
   const queryClient = useQueryClient();
-  const { data: repositories = [] } = useComicRepositoriesQuery(true);
+  const { data: repositories = EMPTY_COMIC_REPOSITORIES } =
+    useComicRepositoriesQuery(true);
   const [address, setAddress] = useState("");
   const [entries, setEntries] = useState<ComicRepositoryEntry[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());

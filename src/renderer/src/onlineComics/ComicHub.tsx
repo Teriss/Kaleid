@@ -1,4 +1,4 @@
-import type { MouseEvent as ReactMouseEvent, RefObject } from "react";
+import { useMemo, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 import {
   ArrowDownUp,
   ArrowRight,
@@ -443,12 +443,21 @@ export function ComicCollectionsView({
   removeHistoryItem(item: HubCardItem): Promise<void>;
   setLater(item: HubCardItem, value: boolean): Promise<void>;
 }) {
+  const historyItems = useMemo(
+    () => [...onlineHistory, ...localRecent],
+    [onlineHistory, localRecent],
+  );
+  const favoriteItems = useMemo(
+    () => [...onlineFavorites, ...localFavorites],
+    [onlineFavorites, localFavorites],
+  );
+
   return (
     <>
       {section === "history" && (
         <ComicCollectionResults
           collection="history"
-          items={[...onlineHistory, ...localRecent]}
+          items={historyItems}
           memory={memory}
           remember={remember}
           open={openHubItem}
@@ -465,7 +474,7 @@ export function ComicCollectionsView({
       {section === "favorites" && (
         <ComicCollectionResults
           collection="favorites"
-          items={[...onlineFavorites, ...localFavorites]}
+          items={favoriteItems}
           memory={memory}
           remember={remember}
           open={openHubItem}

@@ -92,6 +92,33 @@ export class PagedMediaSource {
       .sort(([a], [b]) => a - b)
       .flatMap(([, items]) => items);
   }
+  private sameExternalItems(items: MediaItem[]): boolean {
+    for (let i = 0; i < items.length; i++) {
+      const prev = this.peek(i);
+      const next = items[i];
+      if (prev === next) continue;
+      if (
+        !prev ||
+        prev.id !== next.id ||
+        prev.kind !== next.kind ||
+        prev.title !== next.title ||
+        prev.artist !== next.artist ||
+        prev.cover !== next.cover ||
+        prev.remoteCover !== next.remoteCover ||
+        prev.favorite !== next.favorite ||
+        prev.missing !== next.missing ||
+        prev.width !== next.width ||
+        prev.height !== next.height ||
+        prev.duration !== next.duration ||
+        prev.progress !== next.progress ||
+        prev.remoteData?.comic !== next.remoteData?.comic ||
+        prev.remoteData?.novel !== next.remoteData?.novel
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
   /** Publish an in-memory result set without resetting layout or scroll state. */
   replaceExternalItems(
     items: MediaItem[],
@@ -102,6 +129,15 @@ export class PagedMediaSource {
     if (!this.external)
       throw new Error("Only external sources accept result items");
     if (this.disposed) return;
+    if (
+      this.snapshot.ready &&
+      !this.snapshot.error &&
+      this.snapshot.total === items.length &&
+      this.snapshot.externalChange?.serial === change?.serial &&
+      this.sameExternalItems(items)
+    ) {
+      return;
+    }
     this.generation++;
     this.jobs.clear();
     this.pages = new Map();
@@ -408,6 +444,7 @@ export function useExternalMediaSource(
       current.current,
       anchor.focusId,
       anchor.focusIndex,
+      change,
     );
     return result;
   }, [key, type]);

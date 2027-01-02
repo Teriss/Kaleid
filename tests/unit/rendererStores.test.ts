@@ -16,7 +16,12 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "../../src/renderer/src/stores";
-import { DEFAULT_SETTINGS, type IndexChange } from "../../src/shared/types";
+import { PagedMediaSource } from "../../src/renderer/src/layouts/source";
+import {
+  DEFAULT_SETTINGS,
+  type IndexChange,
+  type MediaItem,
+} from "../../src/shared/types";
 
 describe("TanStack Query keys and selective invalidation", () => {
   it("selectively invalidates online comics downloads on download-only events", async () => {
@@ -359,5 +364,66 @@ describe("domain Zustand stores", () => {
     const snapshot = useDownloadsStore.getState();
     expect(countActiveDownloads(snapshot)).toBe(3);
     expect(countFailedDownloads(snapshot)).toBe(2);
+  });
+
+  it("does not emit duplicate snapshots from replaceExternalItems when items are unchanged", () => {
+    const source = new PagedMediaSource(
+      { type: "comic", sort: "name" },
+      async () => ({ items: [], total: 0 }),
+      true,
+    );
+    let notifications = 0;
+    const unsubscribe = source.subscribe(() => {
+      notifications++;
+    });
+
+    source.replaceExternalItems([]);
+    expect(notifications).toBe(1);
+    const v1 = source.getSnapshot().version;
+
+    // Repeated empty arrays (e.g. while queries load) must not emit or trigger React #185 loops.
+    source.replaceExternalItems([]);
+    source.replaceExternalItems([]);
+    expect(notifications).toBe(1);
+    expect(source.getSnapshot().version).toBe(v1);
+
+    const comicRef = { sourceId: "src", comicId: "c1" };
+    const makeItem = (title: string): MediaItem => ({
+      id: "comic-online-card:src:c1",
+      type: "comic",
+      title,
+      artist: "Source",
+      path: "",
+      folder: "",
+      ext: "online",
+      size: 0,
+      modifiedAt: 0,
+      addedAt: 0,
+      favorite: false,
+      missing: false,
+      cover: "https://example.com/1.jpg",
+      remoteCover: "https://example.com/1.jpg",
+      libraryIds: [],
+      remoteData: { comicRef, comic: comicRef },
+    });
+
+    source.replaceExternalItems([makeItem("Book A")]);
+    expect(notifications).toBe(2);
+
+    // Freshly mapped equivalent items without an external change serial must not re-emit.
+    source.replaceExternalItems([makeItem("Book A")]);
+    expect(notifications).toBe(2);
+
+    // Changing a field or change serial must emit.
+    source.replaceExternalItems([makeItem("Book B")]);
+    expect(notifications).toBe(3);
+    source.replaceExternalItems([makeItem("Book B")], undefined, 0, {
+      serial: 1,
+      kind: "replace",
+    });
+    expect(notifications).toBe(4);
+
+    unsubscribe();
+    source.dispose();
   });
 });
