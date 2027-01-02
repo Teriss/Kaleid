@@ -1,0 +1,15 @@
+[package]
+name = "kaleid-script-host"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Standalone native QuickJS script sandbox host process for Kaleid"
+
+[[bin]]
+name = "kaleid-script-host"
+path = "src/main.rs"
+
+[dependencies]
+kaleid-core = { path = "../kaleid-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }

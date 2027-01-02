@@ -1,0 +1,33 @@
+[package]
+name = "kaleid-core"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Cross-platform native Rust core for Kaleid (script sandbox, HTML/CSS, image processing, crypto)"
+
+[dependencies]
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
+scraper = { version = "0.29", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+encoding_rs = "0.8"
+base64 = "0.22"
+hex = "0.4"
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+aes = "0.8"
+cipher = { version = "0.4", features = ["block-padding"] }
+cbc = "0.1"
+ecb = "0.1"
+cfb-mode = "0.8"
+ofb = "0.6"
+ego-tree = "0.11"
+rsa = { version = "0.9", features = ["sha2"] }
+flate2 = "1"
+uuid = { version = "1", features = ["v4"] }
+url = "2"
+rand = "0.8"
+thiserror = "2"
