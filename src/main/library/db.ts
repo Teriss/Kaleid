@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import type { Library, MediaItem, MediaType } from "../../shared/types";
 import { isWithin } from "../core";
+import { tryLoadKaleidNative } from "../kaleidNative";
 
 export interface WorkerParentPort {
   on(event: string, fn: (event: { data: any }) => void): void;
@@ -229,6 +230,26 @@ CREATE TABLE IF NOT EXISTS audio_analysis(mediaId TEXT PRIMARY KEY REFERENCES me
 
   async function thumbnail(input: string | Buffer, id: string): Promise<string> {
     const target = path.join(dataDir, "cache", `${id}.jpg`);
+    const native = tryLoadKaleidNative();
+    if (native) {
+      try {
+        const opts = {
+          maxWidth: 640,
+          maxHeight: 640,
+          quality: 82,
+          backgroundRgb: [0x19, 0x19, 0x1f] as [number, number, number],
+          maxInputPixels: 100_000_000,
+        };
+        if (typeof input === "string") {
+          await native.createThumbnailFileAsync(input, target, opts);
+        } else {
+          await native.createThumbnailFromBytesToFileAsync(input, target, opts);
+        }
+        return `${id}.jpg`;
+      } catch {
+        // Fall back to sharp for unsupported formats (e.g. AVIF/HEIF/TIFF/SVG).
+      }
+    }
     await sharp(input, { limitInputPixels: 100_000_000 })
       .rotate()
       .resize(640, 640, { fit: "inside", withoutEnlargement: true })

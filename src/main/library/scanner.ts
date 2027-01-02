@@ -7,6 +7,11 @@ import type { MediaType, ScanStatus } from "../../shared/types";
 import type { ComicArchives } from "../comicArchive";
 import type { ComicLibrary } from "../comicLibrary";
 import { EXTENSIONS, isWithin, naturalSort, normalized } from "../core";
+import {
+  tryLoadKaleidNative,
+  type NativeKnownFileState,
+  type NativeScannedEntry,
+} from "../kaleidNative";
 import { probeVideo, videoPoster, VIDEO_INFO_VERSION } from "../videoFiles";
 import type { LibraryDbContext } from "./db";
 import type { FolderService } from "./folders";
@@ -301,7 +306,41 @@ export function createScannerService(
     };
     emit(true);
     try {
-      const indexFile = async (file: string, comicDirectory = false) => {
+      const native = tryLoadKaleidNative();
+      const knownByPath: Record<string, NativeKnownFileState> = {};
+      if (native) {
+        const existingRows = ctx.db
+          .prepare(
+            "SELECT m.path,m.size,m.modifiedAt,m.metadata FROM media m JOIN memberships s ON m.id=s.mediaId WHERE s.libraryId=? AND m.type=?",
+          )
+          .all(libraryId, lib.type) as Array<{
+          path: string;
+          size: number;
+          modifiedAt: number;
+          metadata: string;
+        }>;
+        for (const row of existingRows) {
+          let pageStamp: string | undefined;
+          if (lib.type === "comic") {
+            try {
+              const parsed = JSON.parse(row.metadata);
+              if (typeof parsed?.pageStamp === "string")
+                pageStamp = parsed.pageStamp;
+            } catch {}
+          }
+          knownByPath[row.path] = {
+            size: row.size,
+            mtimeMs: row.modifiedAt,
+            pageStamp,
+          };
+        }
+      }
+
+      const indexFile = async (
+        file: string,
+        comicDirectory = false,
+        scannedEntry?: NativeScannedEntry,
+      ) => {
         if (control.cancelled) return;
         const canonical = normalized(file);
         if (seen.has(canonical)) return;
@@ -309,6 +348,56 @@ export function createScannerService(
         status.current = path.basename(file);
         emit();
         try {
+          if (
+            scannedEntry &&
+            scannedEntry.status === "unchanged" &&
+            !forcedDependencies.has(canonical)
+          ) {
+            const fastOld: any = ctx.db
+              .prepare("SELECT * FROM media WHERE type=? AND path=?")
+              .get(lib.type, canonical);
+            if (fastOld && !fastOld.missing) {
+              const fastMeta = JSON.parse(fastOld.metadata);
+              const coverReady =
+                !fastOld.cover ||
+                (await fs
+                  .access(path.join(ctx.dataDir, "cache", fastOld.cover))
+                  .then(
+                    () => true,
+                    () => false,
+                  ));
+              const needsCoverRetry =
+                !fastOld.cover &&
+                (reason === "manual" ||
+                  typeof fastMeta.indexedVersion !== "string");
+              const comicVersionOk =
+                lib.type !== "comic" || fastMeta.comicIndexVersion === 1;
+              if (coverReady && !needsCoverRetry && comicVersionOk) {
+                seen.add(canonical);
+                const membership = ctx.db
+                  .prepare(
+                    "INSERT OR IGNORE INTO memberships(libraryId,mediaId) VALUES(?,?)",
+                  )
+                  .run(libraryId, fastOld.id);
+                if (membership.changes) {
+                  changedIds.add(fastOld.id);
+                  structural = true;
+                }
+                if (
+                  lib.type === "video" &&
+                  (fastMeta.videoInfoVersion !== VIDEO_INFO_VERSION ||
+                    (!fastOld.cover &&
+                      (reason === "manual" ||
+                        fastMeta.videoPosterVersion !==
+                          fastMeta.indexedVersion)))
+                )
+                  enqueueVideoInfo(fastOld.id);
+                status.processed++;
+                emit();
+                return;
+              }
+            }
+          }
           const stat = await fs.stat(file);
           seen.add(canonical);
           let existing = ctx.db
@@ -348,8 +437,8 @@ export function createScannerService(
             : path.extname(file).slice(1).toLowerCase();
           const oldMetadata = old ? JSON.parse(old.metadata) : {};
           const version = `${stat.size}:${Math.trunc(stat.mtimeMs)}:${Math.trunc(stat.ctimeMs)}`;
-          let pageStamp = "";
-          if (comicDirectory) {
+          let pageStamp = scannedEntry?.pageStamp ?? "";
+          if (comicDirectory && !pageStamp) {
             const pages = (await fs.readdir(file))
               .filter((name) =>
                 EXTENSIONS.image.has(path.extname(name).toLowerCase()),
@@ -408,31 +497,71 @@ export function createScannerService(
             cover = null;
             try {
               if (lib.type === "image") {
-                const info = await sharp(file).metadata();
-                metadata = { width: info.width, height: info.height };
+                let dims: { width?: number; height?: number } | undefined;
+                if (native) {
+                  try {
+                    const probed = await native.probeImageFileAsync(file);
+                    dims = { width: probed.width, height: probed.height };
+                  } catch {
+                    // Fall back to sharp for formats unsupported by image crate.
+                  }
+                }
+                if (!dims) {
+                  const info = await sharp(file).metadata();
+                  dims = { width: info.width, height: info.height };
+                }
+                metadata = dims;
                 cover = await ctx.thumbnail(file, id);
               }
               if (lib.type === "music") {
-                const parsed = await parseFile(file, { duration: true });
-                metadata = {
-                  artist: parsed.common.artist,
-                  album: parsed.common.album,
-                  duration: parsed.format.duration,
-                  replayGainDb:
-                    parsed.common.replaygain_track_gain?.dB ??
-                    parsed.common.replaygain_album_gain?.dB,
-                  embeddedLyrics: parsed.common.lyrics
-                    ?.map((entry) => entry.text)
-                    .filter(Boolean)
-                    .join("\n")
-                    .slice(0, 2 * 1024 * 1024),
-                };
-                title = parsed.common.title || title;
-                if (parsed.common.picture?.[0])
-                  cover = await ctx.thumbnail(
-                    Buffer.from(parsed.common.picture[0].data),
-                    id,
-                  );
+                let parsedByNative = false;
+                if (native) {
+                  try {
+                    const audio = await native.parseAudioMetadataAsync(
+                      file,
+                      true,
+                    );
+                    metadata = {
+                      artist: audio.artist,
+                      album: audio.album,
+                      duration: audio.durationSecs,
+                      replayGainDb: audio.replayGainDb,
+                      embeddedLyrics: audio.embeddedLyrics,
+                    };
+                    title = audio.title || title;
+                    if (audio.coverData && audio.coverData.length > 0) {
+                      cover = await ctx.thumbnail(
+                        Buffer.from(audio.coverData),
+                        id,
+                      );
+                    }
+                    parsedByNative = true;
+                  } catch {
+                    // Fall back to music-metadata if lofty cannot decode an exotic container.
+                  }
+                }
+                if (!parsedByNative) {
+                  const parsed = await parseFile(file, { duration: true });
+                  metadata = {
+                    artist: parsed.common.artist,
+                    album: parsed.common.album,
+                    duration: parsed.format.duration,
+                    replayGainDb:
+                      parsed.common.replaygain_track_gain?.dB ??
+                      parsed.common.replaygain_album_gain?.dB,
+                    embeddedLyrics: parsed.common.lyrics
+                      ?.map((entry) => entry.text)
+                      .filter(Boolean)
+                      .join("\n")
+                      .slice(0, 2 * 1024 * 1024),
+                  };
+                  title = parsed.common.title || title;
+                  if (parsed.common.picture?.[0])
+                    cover = await ctx.thumbnail(
+                      Buffer.from(parsed.common.picture[0].data),
+                      id,
+                    );
+                }
                 if (!cover && lib.type === "music") {
                   const names = await fs.readdir(path.dirname(file));
                   const candidate = names.find((n) =>
@@ -585,7 +714,31 @@ export function createScannerService(
           completeRoots.push(root);
           continue;
         }
-        if (lib.type === "comic") {
+        if (native) {
+          try {
+            const scanRes = await native.scanDirectoriesAsync({
+              roots: [root],
+              extensions: [...EXTENSIONS[lib.type]],
+              comicMode: lib.type === "comic",
+              imageExtensions:
+                lib.type === "comic" ? [...EXTENSIONS.image] : [],
+              known: knownByPath,
+              computeBlake3: false,
+              caseInsensitivePaths: process.platform === "win32",
+            });
+            status.errors += scanRes.errors;
+            if (scanRes.incompleteRoots.length > 0) {
+              incompleteRoots.add(rootKey);
+            }
+            for (const entry of scanRes.entries) {
+              if (control.cancelled) break;
+              await indexFile(entry.path, entry.isDir, entry);
+            }
+          } catch {
+            status.errors++;
+            incompleteRoots.add(rootKey);
+          }
+        } else if (lib.type === "comic") {
           const visitDirectory = async (dir: string) => {
             try {
               const entries = await fs.readdir(dir, { withFileTypes: true });

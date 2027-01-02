@@ -1,0 +1,17 @@
+[package]
+name = "kaleid-native"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Node/Electron N-API bindings wrapping pure-Rust kaleid-core"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+kaleid-core = { path = "../kaleid-core" }
+napi = { version = "3", default-features = false, features = ["napi8"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"

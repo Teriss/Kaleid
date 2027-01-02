@@ -97,6 +97,13 @@
         ]
       },
       {
+        "from": "artifacts/native",
+        "to": "native",
+        "filter": [
+          "kaleid-native.node"
+        ]
+      },
+      {
         "from": "artifacts/comic-runtime",
         "to": "comic-runtime",
         "filter": [
@@ -185,7 +192,6 @@
     "three": "0.185.1",
     "twgl.js": "7.0.0",
     "wanakana": "5.3.1",
-    "yauzl": "^3.4.0",
     "youtubei.js": "18.1.0",
     "zod": "^4.6.7",
     "zustand": "^5.0.15"
@@ -196,7 +202,6 @@
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^6.1.2",
     "7zip-bin": "5.2.0",
     "electron": "^44.9.0",

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["video-host", "kaleid-core", "kaleid-script-host"]
+members = ["video-host", "kaleid-core", "kaleid-script-host", "kaleid-native"]
 
 [profile.release]
 opt-level = "z"

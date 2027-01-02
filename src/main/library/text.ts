@@ -1,94 +1,40 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { inflateRawSync, inflateSync } from "node:zlib";
-import yauzl from "yauzl";
 import iconv from "iconv-lite";
 import { detect } from "chardet";
 import type { ComicArchives } from "../comicArchive";
 import { isWithin, safeArchiveEntry } from "../core";
+import { loadKaleidNative } from "../kaleidNative";
 import type { LibraryDbContext } from "./db";
 import type { FolderService } from "./folders";
 
 const ZIP_FILE_LIMIT = 64 * 1024 * 1024;
+const ZIP_TOTAL_LIMIT = 1024 * 1024 * 1024;
 
-export async function zipEntries(file: string): Promise<yauzl.Entry[]> {
-  return new Promise((resolve, reject) => {
-    yauzl.open(file, { lazyEntries: true }, (error, zip) => {
-      if (error || !zip) return reject(error || new Error("无法读取压缩包"));
-      const entries: yauzl.Entry[] = [];
-      let total = 0;
-      zip.on("error", reject);
-      zip.on("entry", (entry: yauzl.Entry) => {
-        total += entry.uncompressedSize;
-        if (
-          !safeArchiveEntry(entry.fileName) ||
-          entry.uncompressedSize > ZIP_FILE_LIMIT ||
-          entries.length > 20000 ||
-          total > 1024 * 1024 * 1024
-        ) {
-          zip.close();
-          reject(new Error("压缩包含不安全路径或内容超过限制"));
-          return;
-        }
-        entries.push(entry);
-        zip.readEntry();
-      });
-      zip.on("end", () => resolve(entries));
-      zip.readEntry();
-    });
+export interface ZipEntrySummary {
+  fileName: string;
+  uncompressedSize: number;
+}
+
+export async function zipEntries(file: string): Promise<ZipEntrySummary[]> {
+  const native = loadKaleidNative();
+  const listing = await native.listArchiveAsync(file, {
+    maxEntryBytes: ZIP_FILE_LIMIT,
+    maxTotalBytes: ZIP_TOTAL_LIMIT,
+    maxEntries: 20000,
+    strictComicNames: false,
   });
+  return listing.entries.map((entry) => ({
+    fileName: entry.name,
+    uncompressedSize: entry.size,
+  }));
 }
 
 export async function zipRead(file: string, name: string): Promise<Buffer> {
   if (!safeArchiveEntry(name)) throw new Error("不安全的压缩包路径");
-  return new Promise((resolve, reject) => {
-    yauzl.open(file, { lazyEntries: true }, (error, zip) => {
-      if (error || !zip) return reject(error || new Error("无法打开压缩包"));
-      let matched = false;
-      zip.on("error", reject);
-      zip.on("entry", (entry: yauzl.Entry) => {
-        if (entry.fileName !== name) {
-          zip.readEntry();
-          return;
-        }
-        matched = true;
-        if (entry.uncompressedSize > ZIP_FILE_LIMIT) {
-          zip.close();
-          reject(new Error("压缩条目过大"));
-          return;
-        }
-        zip.openReadStream(entry, (err, stream) => {
-          if (err || !stream) {
-            zip.close();
-            reject(err || new Error("无法读取条目"));
-            return;
-          }
-          const chunks: Buffer[] = [];
-          let size = 0;
-          stream.on("data", (chunk) => {
-            size += chunk.length;
-            if (size > ZIP_FILE_LIMIT) {
-              stream.destroy(new Error("解压内容过大"));
-              return;
-            }
-            chunks.push(chunk);
-          });
-          stream.on("error", (e) => {
-            zip.close();
-            reject(e);
-          });
-          stream.on("end", () => {
-            zip.close();
-            resolve(Buffer.concat(chunks));
-          });
-        });
-      });
-      zip.on("end", () => {
-        if (!matched) reject(new Error("找不到压缩包条目"));
-      });
-      zip.readEntry();
-    });
-  });
+  const native = loadKaleidNative();
+  return native.readArchiveEntryAsync(file, name, ZIP_FILE_LIMIT);
 }
 
 const krcXorKey = Buffer.from([

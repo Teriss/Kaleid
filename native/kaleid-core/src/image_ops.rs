@@ -1,17 +1,54 @@
 use crate::error::{CoreError, CoreResult};
 use crate::value::ScriptValue;
-use image::{ImageFormat, ImageReader, Limits, RgbaImage};
+use fast_image_resize::images::Image as FirImage;
+use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use image::codecs::jpeg::JpegEncoder;
+use image::{ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs;
 use std::io::Cursor;
+use std::path::Path;
 
 pub const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+pub const MAX_THUMBNAIL_INPUT_PIXELS: u64 = 100_000_000;
 pub const MAX_IMAGE_STORE_BYTES: usize = 256 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageInfo {
     pub format: String,
     pub width: u32,
     pub height: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThumbnailOptions {
+    pub max_width: u32,
+    pub max_height: u32,
+    pub quality: u8,
+    pub background_rgb: [u8; 3],
+    pub max_input_pixels: u64,
+}
+
+impl Default for ThumbnailOptions {
+    fn default() -> Self {
+        Self {
+            max_width: 640,
+            max_height: 640,
+            quality: 82,
+            background_rgb: [0x19, 0x19, 0x1f],
+            max_input_pixels: MAX_THUMBNAIL_INPUT_PIXELS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThumbnailResult {
+    pub width: u32,
+    pub height: u32,
+    pub original_width: u32,
+    pub original_height: u32,
+    pub bytes_written: usize,
 }
 
 struct StoredImage {
@@ -244,6 +281,21 @@ fn to_non_neg_usize(val: Option<i64>) -> CoreResult<usize> {
 
 /// Validate an encoded image buffer and extract its format and dimensions.
 pub fn validate_image(bytes: &[u8]) -> CoreResult<ImageInfo> {
+    probe_image_bytes_with_limit(bytes, MAX_IMAGE_PIXELS)
+}
+
+fn format_name(format: ImageFormat) -> CoreResult<&'static str> {
+    match format {
+        ImageFormat::Png => Ok("png"),
+        ImageFormat::Jpeg => Ok("jpeg"),
+        ImageFormat::WebP => Ok("webp"),
+        ImageFormat::Gif => Ok("gif"),
+        ImageFormat::Bmp => Ok("bmp"),
+        other => Err(CoreError::msg(format!("不支持的图片格式: {other:?}"))),
+    }
+}
+
+fn probe_image_bytes_with_limit(bytes: &[u8], max_pixels: u64) -> CoreResult<ImageInfo> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| CoreError::msg(format!("无法识别图片格式: {e}")))?;
@@ -253,20 +305,200 @@ pub fn validate_image(bytes: &[u8]) -> CoreResult<ImageInfo> {
     let (width, height) = reader
         .into_dimensions()
         .map_err(|e| CoreError::msg(format!("无法读取图片尺寸: {e}")))?;
-    if width == 0 || height == 0 || (width as u64) * (height as u64) > MAX_IMAGE_PIXELS {
+    if width == 0 || height == 0 || (width as u64) * (height as u64) > max_pixels {
         return Err(CoreError::msg("图片尺寸超出限制"));
     }
-    let format_name = match format {
-        ImageFormat::Png => "png",
-        ImageFormat::Jpeg => "jpeg",
-        ImageFormat::WebP => "webp",
-        ImageFormat::Gif => "gif",
-        ImageFormat::Bmp => "bmp",
-        other => return Err(CoreError::msg(format!("不支持的图片格式: {other:?}"))),
-    };
     Ok(ImageInfo {
-        format: format_name.to_string(),
+        format: format_name(format)?.to_string(),
         width,
         height,
     })
+}
+
+/// Fast header-only image dimension & format probe from raw bytes (up to 100M pixels).
+pub fn probe_image_bytes(bytes: &[u8]) -> CoreResult<ImageInfo> {
+    probe_image_bytes_with_limit(bytes, MAX_THUMBNAIL_INPUT_PIXELS)
+}
+
+/// Fast header-only image dimension & format probe from a file path (no full decode).
+pub fn probe_image_file(path: &Path) -> CoreResult<ImageInfo> {
+    let reader = ImageReader::open(path)
+        .map_err(|e| CoreError::msg(format!("无法打开图片 {}: {e}", path.display())))?
+        .with_guessed_format()
+        .map_err(|e| CoreError::msg(format!("无法识别图片格式 {}: {e}", path.display())))?;
+    let format = reader
+        .format()
+        .ok_or_else(|| CoreError::msg("无法识别图片格式"))?;
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|e| CoreError::msg(format!("无法读取图片尺寸: {e}")))?;
+    if width == 0 || height == 0 || (width as u64) * (height as u64) > MAX_THUMBNAIL_INPUT_PIXELS {
+        return Err(CoreError::msg("图片尺寸超出限制"));
+    }
+    Ok(ImageInfo {
+        format: format_name(format)?.to_string(),
+        width,
+        height,
+    })
+}
+
+fn fit_inside_without_enlargement(
+    src_w: u32,
+    src_h: u32,
+    max_w: u32,
+    max_h: u32,
+) -> (u32, u32) {
+    let max_w = max_w.max(1);
+    let max_h = max_h.max(1);
+    if src_w <= max_w && src_h <= max_h {
+        return (src_w, src_h);
+    }
+    let scale = (max_w as f64 / src_w as f64).min(max_h as f64 / src_h as f64);
+    let dst_w = ((src_w as f64 * scale).round() as u32).clamp(1, max_w);
+    let dst_h = ((src_h as f64 * scale).round() as u32).clamp(1, max_h);
+    (dst_w, dst_h)
+}
+
+fn flatten_rgba_to_rgb(rgba: &[u8], bg: [u8; 3]) -> Vec<u8> {
+    let pixel_count = rgba.len() / 4;
+    let mut rgb = Vec::with_capacity(pixel_count * 3);
+    let bg_r = bg[0] as u32;
+    let bg_g = bg[1] as u32;
+    let bg_b = bg[2] as u32;
+    for px in rgba.chunks_exact(4) {
+        let a = px[3] as u32;
+        if a == 255 {
+            rgb.push(px[0]);
+            rgb.push(px[1]);
+            rgb.push(px[2]);
+        } else if a == 0 {
+            rgb.push(bg[0]);
+            rgb.push(bg[1]);
+            rgb.push(bg[2]);
+        } else {
+            let inv = 255 - a;
+            rgb.push(((px[0] as u32 * a + bg_r * inv + 127) / 255) as u8);
+            rgb.push(((px[1] as u32 * a + bg_g * inv + 127) / 255) as u8);
+            rgb.push(((px[2] as u32 * a + bg_b * inv + 127) / 255) as u8);
+        }
+    }
+    rgb
+}
+
+/// Decode, EXIF-orient, resize with SIMD `fast_image_resize`, flatten alpha, and encode as JPEG.
+pub fn create_thumbnail_bytes(
+    input: &[u8],
+    opts: &ThumbnailOptions,
+) -> CoreResult<(Vec<u8>, ThumbnailResult)> {
+    let mut reader = ImageReader::new(Cursor::new(input))
+        .with_guessed_format()
+        .map_err(|e| CoreError::msg(format!("无法识别图片格式: {e}")))?;
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    reader.limits(limits);
+
+    let mut decoder = reader
+        .into_decoder()
+        .map_err(|e| CoreError::msg(format!("图片解码初始化失败: {e}")))?;
+    let (raw_w, raw_h) = decoder.dimensions();
+    if raw_w == 0
+        || raw_h == 0
+        || (raw_w as u64).saturating_mul(raw_h as u64) > opts.max_input_pixels
+    {
+        return Err(CoreError::msg("图片像素数超过缩略图限制"));
+    }
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+
+    let mut dyn_img = image::DynamicImage::from_decoder(decoder)
+        .map_err(|e| CoreError::msg(format!("图片解码失败: {e}")))?;
+    dyn_img.apply_orientation(orientation);
+
+    let src_rgba = dyn_img.to_rgba8();
+    let src_w = src_rgba.width();
+    let src_h = src_rgba.height();
+    let (dst_w, dst_h) =
+        fit_inside_without_enlargement(src_w, src_h, opts.max_width, opts.max_height);
+
+    let resized_rgba = if dst_w == src_w && dst_h == src_h {
+        src_rgba.into_raw()
+    } else {
+        let src_image = FirImage::from_vec_u8(src_w, src_h, src_rgba.into_raw(), PixelType::U8x4)
+            .map_err(|e| CoreError::msg(format!("缩略图源缓冲构建失败: {e}")))?;
+        let mut dst_image = FirImage::new(dst_w, dst_h, PixelType::U8x4);
+        let mut resizer = Resizer::new();
+        let resize_opts = ResizeOptions::new()
+            .resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+        resizer
+            .resize(&src_image, &mut dst_image, Some(&resize_opts))
+            .map_err(|e| CoreError::msg(format!("缩略图缩放失败: {e}")))?;
+        dst_image.into_vec()
+    };
+
+    let rgb = flatten_rgba_to_rgb(&resized_rgba, opts.background_rgb);
+    let mut jpeg_out = Vec::with_capacity((dst_w * dst_h / 4).max(4096) as usize);
+    let quality = opts.quality.clamp(1, 100);
+    let mut encoder = JpegEncoder::new_with_quality(&mut jpeg_out, quality);
+    encoder
+        .encode(&rgb, dst_w, dst_h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| CoreError::msg(format!("缩略图 JPEG 编码失败: {e}")))?;
+
+    let bytes_written = jpeg_out.len();
+    Ok((
+        jpeg_out,
+        ThumbnailResult {
+            width: dst_w,
+            height: dst_h,
+            original_width: src_w,
+            original_height: src_h,
+            bytes_written,
+        },
+    ))
+}
+
+fn write_file_atomic(output_path: &Path, bytes: &[u8]) -> CoreResult<()> {
+    if let Some(parent) = output_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| CoreError::msg(format!("无法创建缩略图目录: {e}")))?;
+    }
+    let tmp_name = format!(
+        ".{}.{}.tmp",
+        output_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("thumb"),
+        uuid::Uuid::new_v4()
+    );
+    let tmp_path = output_path.with_file_name(tmp_name);
+    fs::write(&tmp_path, bytes).map_err(|e| CoreError::msg(format!("写入缩略图失败: {e}")))?;
+    if let Err(err) = fs::rename(&tmp_path, output_path) {
+        let _ = fs::remove_file(&tmp_path);
+        // Fallback direct write if rename across replace fails on Windows under contention
+        fs::write(output_path, bytes)
+            .map_err(|e| CoreError::msg(format!("保存缩略图失败: {err} / {e}")))?;
+    }
+    Ok(())
+}
+
+/// Generate a JPEG thumbnail from raw encoded image bytes and write it to `output_path`.
+pub fn create_thumbnail_from_bytes_to_file(
+    input: &[u8],
+    output_path: &Path,
+    opts: &ThumbnailOptions,
+) -> CoreResult<ThumbnailResult> {
+    let (jpeg, result) = create_thumbnail_bytes(input, opts)?;
+    write_file_atomic(output_path, &jpeg)?;
+    Ok(result)
+}
+
+/// Generate a JPEG thumbnail from an image file and write it to `output_path`.
+pub fn create_thumbnail_file(
+    input_path: &Path,
+    output_path: &Path,
+    opts: &ThumbnailOptions,
+) -> CoreResult<ThumbnailResult> {
+    let bytes = fs::read(input_path)
+        .map_err(|e| CoreError::msg(format!("无法读取源图片 {}: {e}", input_path.display())))?;
+    create_thumbnail_from_bytes_to_file(&bytes, output_path, opts)
 }

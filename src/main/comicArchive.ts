@@ -2,29 +2,36 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import yauzl from "yauzl";
 import sharp from "sharp";
 import { EXTENSIONS, isWithin, naturalSort } from "./core";
+import { loadKaleidNative, tryLoadKaleidNative } from "./kaleidNative";
 import { parseComicInfo, type ComicInfo } from "../shared/comic";
 
 const MAX_ENTRY = 128 * 1024 * 1024;
 const MAX_TOTAL = 4 * 1024 * 1024 * 1024;
 const DISK_LIMIT = 2 * 1024 * 1024 * 1024;
+type ArchiveBackend = "directory" | "native-zip" | "native-7z" | "7z-cli";
 interface Entry {
   name: string;
   size: number;
-  zip?: yauzl.Entry;
 }
 interface Manifest {
   key: string;
   directory: boolean;
+  backend: ArchiveBackend;
   entries: Entry[];
   pages: Entry[];
   info: ComicInfo;
-  zip?: yauzl.ZipFile;
   solid: boolean;
   metrics: Map<string, { width?: number; height?: number }>;
   controller: AbortController;
+}
+function isUnsupportedNativeArchiveError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    message.includes("UNSUPPORTED_7Z:") ||
+    message.includes("UNSUPPORTED_ARCHIVE:")
+  );
 }
 export function comicEntryName(name: string) {
   const normalized = name.replaceAll("\\", "/");
@@ -121,7 +128,6 @@ export class ComicArchives {
       void old
         .then((m) => {
           m.controller.abort();
-          m.zip?.close();
         })
         .catch(() => {});
   }
@@ -173,6 +179,7 @@ export class ComicArchives {
     const manifest: Manifest = {
       key,
       directory,
+      backend: directory ? "directory" : "7z-cli",
       entries: [],
       pages: [],
       info: {},
@@ -180,99 +187,92 @@ export class ComicArchives {
       metrics: new Map(),
       controller: new AbortController(),
     };
+    const ext = path.extname(file).toLowerCase();
     try {
       if (directory) {
         manifest.entries = (await fs.readdir(file, { withFileTypes: true }))
           .filter((e) => e.isFile())
           .map((e) => ({ name: e.name, size: 0 }));
-      } else if ([".zip", ".cbz"].includes(path.extname(file).toLowerCase())) {
-        await new Promise<void>((resolve, reject) => {
-          yauzl.open(
-            file,
-            { lazyEntries: true, autoClose: false },
-            (error, zip) => {
-              if (error || !zip)
-                return reject(new Error("漫画压缩包损坏，无法读取 ZIP 目录"));
-              manifest.zip = zip;
-              let total = 0;
-              const names = new Set<string>();
-              zip.on("error", reject);
-              zip.on("entry", (entry: yauzl.Entry) => {
-                try {
-                  comicEntryName(entry.fileName);
-                  if (entry.isEncrypted())
-                    throw new Error("暂不支持加密漫画压缩包");
-                  if (
-                    ((entry.externalFileAttributes >>> 16) & 0xf000) ===
-                    0xa000
-                  )
-                    throw new Error("漫画压缩包包含链接");
-                  total += entry.uncompressedSize;
-                  const name = comicEntryName(entry.fileName).toLowerCase();
-                  if (names.has(name)) throw new Error("漫画压缩包含重名条目");
-                  names.add(name);
-                  if (
-                    entry.uncompressedSize > MAX_ENTRY ||
-                    total > MAX_TOTAL ||
-                    manifest.entries.length >= 20000
-                  )
-                    throw new Error("漫画压缩包内容超过限制");
-                  manifest.entries.push({
-                    name: entry.fileName,
-                    size: entry.uncompressedSize,
-                    zip: entry,
-                  });
-                  zip.readEntry();
-                } catch (e) {
-                  zip.close();
-                  reject(e);
-                }
-              });
-              zip.on("end", resolve);
-              zip.readEntry();
-            },
-          );
+      } else if (ext === ".zip" || ext === ".cbz") {
+        const native = loadKaleidNative();
+        const listing = await native.listArchiveAsync(file, {
+          maxEntryBytes: MAX_ENTRY,
+          maxTotalBytes: MAX_TOTAL,
+          maxEntries: 20000,
+          strictComicNames: true,
         });
+        manifest.backend = "native-zip";
+        manifest.solid = false;
+        manifest.entries = listing.entries
+          .filter((e) => !e.isDir)
+          .map((e) => ({ name: e.name, size: e.size }));
       } else {
-        await fs.access(this.sevenZip).catch(() => {
-          throw new Error(
-            "漫画解压组件缺失，请重新安装应用或运行 npm run comic:prepare",
-          );
-        });
-        const listing = (
-          await run7z(
-            this.sevenZip,
-            ["l", "-slt", "-sccUTF-8", "-p-", "--", file],
-            manifest.controller.signal,
-          )
-        ).toString("utf8");
-        if (/^Encrypted = \+/m.test(listing))
-          throw new Error("暂不支持加密漫画压缩包");
-        if (
-          /^Volumes = ([2-9]|\d{2,})/m.test(listing) ||
-          /^Multivolume = \+/m.test(listing)
-        )
-          throw new Error("暂不支持分卷漫画压缩包");
-        manifest.solid = /^Solid = \+/m.test(listing);
-        const body = listing.split(/\r?\n----------\r?\n/)[1];
-        if (body === undefined) throw new Error("无法读取漫画压缩包目录");
-        for (const block of body.split(/\r?\n\r?\n/)) {
-          const name = block.match(/^Path = (.*)$/m)?.[1]?.trimEnd();
-          if (!name) continue;
-          comicEntryName(name);
-          if (
-            /^(Symbolic Link|Hard Link) = \S/m.test(block) ||
-            /^Attributes = .*l[rwx-]{9}/m.test(block)
-          )
-            throw new Error("漫画压缩包包含链接");
-          if (/^Folder = \+/m.test(block) || /^Attributes = D/m.test(block))
-            continue;
-          manifest.entries.push({
-            name,
-            size: Number(block.match(/^Size = (\d+)/m)?.[1] ?? 0),
-          });
+        let handledByNative7z = false;
+        if (ext === ".7z" || ext === ".cb7") {
+          const native = tryLoadKaleidNative();
+          if (native) {
+            try {
+              const listing = await native.listArchiveAsync(file, {
+                maxEntryBytes: MAX_ENTRY,
+                maxTotalBytes: MAX_TOTAL,
+                maxEntries: 20000,
+                strictComicNames: true,
+              });
+              manifest.backend = "native-7z";
+              manifest.solid = listing.solid;
+              manifest.entries = listing.entries
+                .filter((e) => !e.isDir)
+                .map((e) => ({ name: e.name, size: e.size }));
+              handledByNative7z = true;
+            } catch (error) {
+              if (!isUnsupportedNativeArchiveError(error)) {
+                throw error;
+              }
+            }
+          }
         }
-        this.validate(manifest.entries);
+        if (!handledByNative7z) {
+          manifest.backend = "7z-cli";
+          await fs.access(this.sevenZip).catch(() => {
+            throw new Error(
+              "漫画解压组件缺失，请重新安装应用或运行 npm run comic:prepare",
+            );
+          });
+          const listing = (
+            await run7z(
+              this.sevenZip,
+              ["l", "-slt", "-sccUTF-8", "-p-", "--", file],
+              manifest.controller.signal,
+            )
+          ).toString("utf8");
+          if (/^Encrypted = \+/m.test(listing))
+            throw new Error("暂不支持加密漫画压缩包");
+          if (
+            /^Volumes = ([2-9]|\d{2,})/m.test(listing) ||
+            /^Multivolume = \+/m.test(listing)
+          )
+            throw new Error("暂不支持分卷漫画压缩包");
+          manifest.solid = /^Solid = \+/m.test(listing);
+          const body = listing.split(/\r?\n----------\r?\n/)[1];
+          if (body === undefined) throw new Error("无法读取漫画压缩包目录");
+          for (const block of body.split(/\r?\n\r?\n/)) {
+            const name = block.match(/^Path = (.*)$/m)?.[1]?.trimEnd();
+            if (!name) continue;
+            comicEntryName(name);
+            if (
+              /^(Symbolic Link|Hard Link) = \S/m.test(block) ||
+              /^Attributes = .*l[rwx-]{9}/m.test(block)
+            )
+              throw new Error("漫画压缩包包含链接");
+            if (/^Folder = \+/m.test(block) || /^Attributes = D/m.test(block))
+              continue;
+            manifest.entries.push({
+              name,
+              size: Number(block.match(/^Size = (\d+)/m)?.[1] ?? 0),
+            });
+          }
+          this.validate(manifest.entries);
+        }
       }
       manifest.pages = manifest.entries
         .filter((e) => isComicImage(e.name))
@@ -291,7 +291,6 @@ export class ComicArchives {
       }
       return manifest;
     } catch (e) {
-      manifest.zip?.close();
       manifest.controller.abort();
       throw e;
     }
@@ -325,22 +324,24 @@ export class ComicArchives {
       if (stat.size > MAX_ENTRY) throw new Error("漫画页面过大");
       return fs.readFile(resolved);
     }
-    if (manifest.zip && entry.zip)
-      return new Promise((resolve, reject) => {
-        manifest.zip!.openReadStream(entry.zip!, (err, stream) => {
-          if (err || !stream)
-            return reject(err ?? new Error("无法读取漫画页面"));
-          const chunks: Buffer[] = [];
-          let size = 0;
-          stream.on("data", (chunk: Buffer) => {
-            size += chunk.length;
-            if (size > MAX_ENTRY) stream.destroy(new Error("漫画页面过大"));
-            else chunks.push(chunk);
-          });
-          stream.on("error", reject);
-          stream.on("end", () => resolve(Buffer.concat(chunks)));
-        });
-      });
+    if (manifest.backend === "native-zip") {
+      return loadKaleidNative().readArchiveEntryAsync(
+        file,
+        entry.name,
+        MAX_ENTRY,
+      );
+    }
+    if (manifest.backend === "native-7z") {
+      try {
+        return await loadKaleidNative().readArchiveEntryAsync(
+          file,
+          entry.name,
+          MAX_ENTRY,
+        );
+      } catch (error) {
+        if (!isUnsupportedNativeArchiveError(error)) throw error;
+      }
+    }
     return run7z(
       this.sevenZip,
       ["x", "-so", "-spd", "-y", "-p-", "--", file, entry.name],
@@ -365,11 +366,29 @@ export class ComicArchives {
           throw new Error("无效缓存路径");
         await fs.rm(target, { recursive: true, force: true });
         await fs.mkdir(target, { recursive: true });
-        await run7z(
-          this.sevenZip,
-          ["x", "-y", "-p-", `-o${target}`, "--", file],
-          manifest.controller.signal,
-        );
+        let extractedByNative = false;
+        if (manifest.backend === "native-7z") {
+          try {
+            await loadKaleidNative().extract7zToDirAsync(file, target, {
+              maxEntryBytes: MAX_ENTRY,
+              maxTotalBytes: MAX_TOTAL,
+              maxEntries: 20000,
+              strictComicNames: true,
+            });
+            extractedByNative = true;
+          } catch (error) {
+            if (!isUnsupportedNativeArchiveError(error)) throw error;
+            await fs.rm(target, { recursive: true, force: true });
+            await fs.mkdir(target, { recursive: true });
+          }
+        }
+        if (!extractedByNative) {
+          await run7z(
+            this.sevenZip,
+            ["x", "-y", "-p-", `-o${target}`, "--", file],
+            manifest.controller.signal,
+          );
+        }
         await fs.writeFile(path.join(root, ".complete"), "ok");
       })();
       this.solidJobs.set(manifest.key, job);
@@ -428,7 +447,19 @@ export class ComicArchives {
     const old = manifest.metrics.get(entry.name);
     if (old) return old;
     try {
-      const info = await sharp(await this.page(file, index), {
+      const pagePath = await this.page(file, index);
+      const native = tryLoadKaleidNative();
+      if (native) {
+        try {
+          const info = await native.probeImageFileAsync(pagePath);
+          const metric = { width: info.width, height: info.height };
+          manifest.metrics.set(entry.name, metric);
+          return metric;
+        } catch {
+          // Fall back to sharp for formats unsupported by image crate.
+        }
+      }
+      const info = await sharp(pagePath, {
         limitInputPixels: 100_000_000,
       }).metadata();
       const metric = { width: info.width, height: info.height };
