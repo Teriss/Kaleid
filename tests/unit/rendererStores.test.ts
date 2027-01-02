@@ -42,16 +42,95 @@ describe("TanStack Query keys and selective invalidation", () => {
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     invalidateForOnlineNovelsChange(queryClient, { download: true });
-    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledTimes(2);
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: queryKeys.onlineNovels.downloads(),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: queryKeys.onlineNovels.library("downloads"),
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: queryKeys.onlineNovels.sources(),
     });
 
     invalidateSpy.mockClear();
     invalidateForOnlineNovelsChange(queryClient);
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: queryKeys.onlineNovels.all,
     });
+  });
+
+  it("invalidates comic and novel Hub/detail queries on full onChange while skipping reader queries and download-only ticks", async () => {
+    const queryClient = createAppQueryClient();
+
+    const comicKeys = {
+      sources: queryKeys.onlineComics.sources(),
+      downloads: queryKeys.onlineComics.downloads(),
+      laterItems: queryKeys.onlineComics.laterItems("online:src:1"),
+      followItems: queryKeys.onlineComics.followItems("src:1"),
+      categories: queryKeys.onlineComics.categories("src", true),
+      details: queryKeys.onlineComics.details("src", "1"),
+      reader: ["onlineComicReader", "src", "1", "ch1"] as const,
+    };
+    const novelKeys = {
+      sources: queryKeys.onlineNovels.sources(),
+      downloads: queryKeys.onlineNovels.downloads(),
+      downloadedShelf: queryKeys.onlineNovels.library("downloads"),
+      details: [...queryKeys.onlineNovels.details("src", "n1"), 0] as const,
+      reader: ["onlineNovelReader", "src", "n1", "ch1", 0] as const,
+    };
+
+    const seedAll = () => {
+      for (const key of [
+        ...Object.values(comicKeys),
+        ...Object.values(novelKeys),
+      ]) {
+        queryClient.setQueryData(key, { ok: true });
+      }
+    };
+    const isInvalidated = (key: readonly unknown[]) =>
+      Boolean(queryClient.getQueryState(key)?.isInvalidated);
+
+    // Download-only events must only invalidate download state, skipping
+    // sources, Hub lists, details, and active reader queries.
+    seedAll();
+    invalidateForOnlineComicsChange(queryClient, { download: true });
+    invalidateForOnlineNovelsChange(queryClient, { download: true });
+
+    expect(isInvalidated(comicKeys.downloads)).toBe(true);
+    expect(isInvalidated(comicKeys.sources)).toBe(false);
+    expect(isInvalidated(comicKeys.laterItems)).toBe(false);
+    expect(isInvalidated(comicKeys.followItems)).toBe(false);
+    expect(isInvalidated(comicKeys.categories)).toBe(false);
+    expect(isInvalidated(comicKeys.details)).toBe(false);
+    expect(isInvalidated(comicKeys.reader)).toBe(false);
+
+    expect(isInvalidated(novelKeys.downloads)).toBe(true);
+    expect(isInvalidated(novelKeys.downloadedShelf)).toBe(true);
+    expect(isInvalidated(novelKeys.sources)).toBe(false);
+    expect(isInvalidated(novelKeys.details)).toBe(false);
+    expect(isInvalidated(novelKeys.reader)).toBe(false);
+
+    // Full onChange events must invalidate Hub lists, categories, sources, and
+    // details, while keeping active reader queries untouched.
+    seedAll();
+    invalidateForOnlineComicsChange(queryClient);
+    invalidateForOnlineNovelsChange(queryClient);
+
+    expect(isInvalidated(comicKeys.sources)).toBe(true);
+    expect(isInvalidated(comicKeys.downloads)).toBe(true);
+    expect(isInvalidated(comicKeys.laterItems)).toBe(true);
+    expect(isInvalidated(comicKeys.followItems)).toBe(true);
+    expect(isInvalidated(comicKeys.categories)).toBe(true);
+    expect(isInvalidated(comicKeys.details)).toBe(true);
+    expect(isInvalidated(comicKeys.reader)).toBe(false);
+
+    expect(isInvalidated(novelKeys.sources)).toBe(true);
+    expect(isInvalidated(novelKeys.downloads)).toBe(true);
+    expect(isInvalidated(novelKeys.downloadedShelf)).toBe(true);
+    expect(isInvalidated(novelKeys.details)).toBe(true);
+    expect(isInvalidated(novelKeys.reader)).toBe(false);
   });
 
   it("invalidates folders only on structural index changes and targets touched item IDs", () => {

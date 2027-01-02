@@ -101,6 +101,9 @@ export function registerIpcRouter<TContext = void>(
         );
         return await route.handler(args, context, event);
       } catch (error) {
+        if (!(error instanceof IpcValidationError)) {
+          console.error(`[ipc] ${channel} failed:`, error);
+        }
         throw normalizeIpcError(error);
       }
     });
@@ -168,6 +171,12 @@ export function registerIpcDispatch<
         event,
       );
     } catch (error) {
+      if (!(error instanceof IpcValidationError)) {
+        console.error(
+          `[ipc] ${options.channel} (${String(method)}) failed:`,
+          error,
+        );
+      }
       throw normalizeIpcError(error);
     }
   });
@@ -207,7 +216,16 @@ export function registerIpcEvent<
     }
     const parsed = options.schema.safeParse(rawArgs);
     if (!parsed.success) return;
-    options.handler(parsed.data, context, event);
+    try {
+      const result: unknown = options.handler(parsed.data, context, event);
+      if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+        void Promise.resolve(result).catch((error) => {
+          console.error(`[ipc] event ${options.channel} failed:`, error);
+        });
+      }
+    } catch (error) {
+      console.error(`[ipc] event ${options.channel} failed:`, error);
+    }
   };
   ipcMain.on(options.channel, listener);
   return () => {

@@ -8,6 +8,7 @@ import type {
   OnlineNovelDetails,
   OnlineNovelRef,
 } from "../../shared/onlineNovels";
+import type { OnlineChangeEvent } from "../../shared/types";
 import { folderName, movePath, pruneEmptyFolders } from "../downloadPaths";
 import { ChapterRequests, rateLimitDelay } from "./chapterRequests";
 import {
@@ -46,7 +47,7 @@ export class NovelDownloadManager {
       auth: NovelSessionAuth;
       getDetails: (ref: OnlineNovelRef) => Promise<OnlineNovelDetails>;
       isClosed: () => boolean;
-      onChanged: () => void;
+      onChanged: (event?: OnlineChangeEvent) => void;
     },
   ) {}
 
@@ -133,7 +134,7 @@ export class NovelDownloadManager {
         task.state = "failed";
         task.error = errorMessage(error);
         this.deps.store.set("download", key, task);
-        this.deps.onChanged();
+        this.deps.onChanged({ download: true });
       }
     }
     const cached = this.deps.store.get<BundleRecord>("cache", key);
@@ -284,7 +285,7 @@ export class NovelDownloadManager {
         directory,
       } satisfies SavedTask);
     }
-    this.deps.onChanged();
+    this.deps.onChanged({ download: true });
     this.pump();
   }
 
@@ -301,7 +302,7 @@ export class NovelDownloadManager {
       .all<SavedTask>("download")
       .filter((task) => task.state === "failed");
     for (const task of failed) this.requeue(task);
-    this.deps.onChanged();
+    this.deps.onChanged({ download: true });
     this.pump();
     return failed.length;
   }
@@ -317,7 +318,7 @@ export class NovelDownloadManager {
     if (!Number.isInteger(value) || value < 1 || value > 5)
       throw new Error("并发下载数必须在 1 到 5 之间");
     this.deps.store.set("setting", "download-concurrency", value);
-    this.deps.onChanged();
+    this.deps.onChanged({ download: true });
     this.pump();
     return value;
   }
@@ -348,7 +349,7 @@ export class NovelDownloadManager {
       task.retryCount = 0;
       this.deps.store.set("download", id, task);
     }
-    this.deps.onChanged();
+    this.deps.onChanged({ download: true });
     this.pump();
   }
 
@@ -381,7 +382,7 @@ export class NovelDownloadManager {
       task.state = "downloading";
       task.retryAt = undefined;
       this.deps.store.set("download", task.id, task);
-      this.deps.onChanged();
+      this.deps.onChanged({ download: true });
       void this.runDownload(task, controller.signal).finally(() => {
         this.jobs.delete(task.id);
         this.pump();
@@ -481,7 +482,7 @@ export class NovelDownloadManager {
       this.deps.store.set("download", task.id, task);
       moved = true;
     }
-    if (moved) this.deps.onChanged();
+    if (moved) this.deps.onChanged({ download: true });
   }
 
   private async runDownload(task: SavedTask, signal: AbortSignal) {
@@ -502,7 +503,7 @@ export class NovelDownloadManager {
       task.retryAt = undefined;
       task.retryCount = undefined;
       this.deps.store.set("download", task.id, task);
-      this.deps.onChanged();
+      this.deps.onChanged({ download: true });
     } catch (error) {
       if (!signal.aborted && !this.deps.isClosed()) {
         const delay = rateLimitDelay(error);
@@ -512,7 +513,7 @@ export class NovelDownloadManager {
         if (retry) task.retryCount = (task.retryCount || 0) + 1;
         task.error = errorMessage(error);
         this.deps.store.set("download", task.id, task);
-        this.deps.onChanged();
+        this.deps.onChanged({ download: true });
       }
     }
   }

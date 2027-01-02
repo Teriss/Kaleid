@@ -65,6 +65,9 @@ export function invalidateForOnlineNovelsChange(
     void queryClient.invalidateQueries({
       queryKey: queryKeys.onlineNovels.downloads(),
     });
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.onlineNovels.library("downloads"),
+    });
     return;
   }
   void queryClient.invalidateQueries({ queryKey: queryKeys.onlineNovels.all });

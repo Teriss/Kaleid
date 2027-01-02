@@ -347,7 +347,10 @@ export function useOnlineComicsController({
   const comicRoot = useRef<HTMLElement>(null);
 
   const detailQuery = useQuery<OnlineComicDetails>({
-    queryKey: ["onlineComicDetail", scope.providerId ?? "", scope.remoteId ?? ""],
+    queryKey: queryKeys.onlineComics.details(
+      scope.providerId ?? "",
+      scope.remoteId ?? "",
+    ),
     queryFn: () =>
       api().details({ sourceId: scope.providerId!, comicId: scope.remoteId! }),
     enabled: Boolean(scope.remoteId && scope.providerId),
@@ -355,6 +358,8 @@ export function useOnlineComicsController({
     gcTime: 5 * 60_000,
   });
 
+  // Intentionally outside `queryKeys.onlineComics.all` so `comic:change`
+  // invalidations never refetch or remount an active comic reader session.
   const readerQuery = useQuery<MediaItem>({
     queryKey: [
       "onlineComicReader",
@@ -431,15 +436,12 @@ export function useOnlineComicsController({
 
   const setDetailsCache = (value: OnlineComicDetails | undefined) => {
     if (value) {
-      const key = `${value.sourceId}\u0000${value.comicId}`;
       queryClient.setQueryData(
-        ["onlineComicDetail", value.sourceId, value.comicId],
+        queryKeys.onlineComics.details(value.sourceId, value.comicId),
         value,
       );
-      setDetailOverride({ key, status: "ready", details: value });
-    } else {
-      setDetailOverride(undefined);
     }
+    setDetailOverride(undefined);
   };
 
   useLayoutEffect(() => {

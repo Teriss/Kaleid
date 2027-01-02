@@ -118,7 +118,11 @@ export function useOnlineNovelsController({
     scope.novelChapterId,
   ]);
 
-  const { details, error: detailError } = useNovelDetailsQuery(ref, refresh);
+  const { details, error: detailError } = useNovelDetailsQuery(
+    ref,
+    refresh,
+    scope.novelChapterId,
+  );
   const {
     reading,
     isLoading: readerBusy,

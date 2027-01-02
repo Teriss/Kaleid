@@ -40,8 +40,10 @@ export const novelDetailQueryKey = (
   sourceId: string,
   novelId: string,
   refresh: number,
-) => ["onlineNovelDetail", sourceId, novelId, refresh] as const;
+) => [...queryKeys.onlineNovels.details(sourceId, novelId), refresh] as const;
 
+// Intentionally outside `queryKeys.onlineNovels.all` so `novel:change`
+// invalidations never refetch or remount an active reader session.
 export const novelReaderQueryKey = (
   sourceId: string,
   novelId: string,
@@ -50,16 +52,16 @@ export const novelReaderQueryKey = (
 ) => ["onlineNovelReader", sourceId, novelId, chapterId, refresh] as const;
 
 export const novelDownloadDirectoryQueryKey = () =>
-  ["onlineNovels", "downloadDirectory"] as const;
+  queryKeys.onlineNovels.downloadDirectory();
 
 export const novelDownloadConcurrencyQueryKey = () =>
-  ["onlineNovels", "downloadConcurrency"] as const;
+  queryKeys.onlineNovels.downloadConcurrency();
 
 export function useNovelSourcesQuery() {
   return useQuery<NovelSourceInfo[]>({
     queryKey: queryKeys.onlineNovels.sources(),
     queryFn: () => api().sources(),
-    staleTime: 0,
+    staleTime: 30_000,
   });
 }
 
@@ -139,19 +141,27 @@ export function useLocalNovelsQuery() {
 export function useNovelDetailsQuery(
   ref: OnlineNovelRef | undefined,
   refresh: number,
+  chapterId?: string,
 ) {
+  const queryClient = useQueryClient();
+  const queryKey = ref
+    ? novelDetailQueryKey(ref.sourceId, ref.novelId, refresh)
+    : (["onlineNovels", "details", "__none__"] as const);
   const query = useQuery<OnlineNovelDetails>({
-    queryKey: ref
-      ? novelDetailQueryKey(ref.sourceId, ref.novelId, refresh)
-      : ["onlineNovelDetail", "__none__"],
-    queryFn: () => api().details(ref!, true),
-    enabled: Boolean(ref),
+    queryKey,
+    queryFn: () => {
+      // Initial mount or explicit refresh fetches remotely; background
+      // `novel:change` invalidations re-read SQLite state without HTTP spam.
+      const hasCached = Boolean(queryClient.getQueryData(queryKey));
+      return api().details(ref!, !hasCached);
+    },
+    enabled: Boolean(ref && !chapterId),
     staleTime: Infinity,
     gcTime: 5 * 60_000,
   });
   return {
     details: ref ? query.data : undefined,
-    isLoading: Boolean(ref) && query.isPending,
+    isLoading: Boolean(ref && !chapterId) && query.isPending,
     error: query.error ? errorText(query.error) : "",
     refetch: query.refetch,
   };

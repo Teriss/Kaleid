@@ -868,7 +868,7 @@ void app
       },
     });
     registerIpcRouter({
-      verifySender: anyWindowMainFrameVerifier("无效更新操作来源"),
+      verifySender: mainWindowSenderVerifier(() => window, "无效更新操作来源"),
       routes: {
         [IPC_CHANNELS.appTheme]: {
           schema: APP_IPC_CONTRACTS[IPC_CHANNELS.appTheme],

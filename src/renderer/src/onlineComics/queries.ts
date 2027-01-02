@@ -122,7 +122,7 @@ export function useComicLaterItemsQuery(laterRefs: ComicHubRef[]) {
     )
     .join("\n");
   return useQuery<HubCardItem[]>({
-    queryKey: ["onlineComicLaterItems", refsKey],
+    queryKey: queryKeys.onlineComics.laterItems(refsKey),
     queryFn: async () => {
       if (!laterRefs.length) return [];
       const results = await Promise.allSettled(
@@ -147,7 +147,7 @@ export function useComicFollowItemsQuery(follows: ComicFollowState[]) {
     .map((state) => `${state.ref.sourceId}:${state.ref.comicId}`)
     .join("\n");
   return useQuery<OnlineComicDetails[]>({
-    queryKey: ["onlineComicFollowItems", followsKey],
+    queryKey: queryKeys.onlineComics.followItems(followsKey),
     queryFn: async () => {
       if (!follows.length) return [];
       const values = await Promise.all(
@@ -171,7 +171,10 @@ export function useComicCategoriesQuery(
   logged: boolean | undefined,
 ) {
   return useQuery<{ sourceId: string; value: any } | undefined>({
-    queryKey: ["onlineComicCategories", sourceId ?? "", Boolean(logged)],
+    queryKey: queryKeys.onlineComics.categories(
+      sourceId ?? "",
+      Boolean(logged),
+    ),
     queryFn: async () => {
       if (!sourceId) return undefined;
       const value = await api().categories(sourceId);
@@ -193,7 +196,7 @@ export function useComicRepositoriesQuery(enabled: boolean) {
 
 export function useComicDownloadDirectoryQuery() {
   return useQuery<string>({
-    queryKey: ["onlineComics", "downloadDirectory"],
+    queryKey: queryKeys.onlineComics.downloadDirectory(),
     queryFn: () => api().downloadDirectory(),
     staleTime: 0,
   });

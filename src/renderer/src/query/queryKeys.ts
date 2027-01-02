@@ -31,8 +31,15 @@ export const queryKeys = {
     library: (section: "shelf" | "history" | "downloads") =>
       ["onlineComics", "library", section] as const,
     hubList: (list: ComicHubList) => ["onlineComics", "hub", list] as const,
+    laterItems: (refsKey: string) =>
+      ["onlineComics", "hub", "readLaterItems", refsKey] as const,
+    followItems: (followsKey: string) =>
+      ["onlineComics", "hub", "followItems", followsKey] as const,
+    categories: (sourceId: string, logged: boolean) =>
+      ["onlineComics", "categories", sourceId, logged] as const,
     following: () => ["onlineComics", "following"] as const,
     downloads: () => ["onlineComics", "downloads"] as const,
+    downloadDirectory: () => ["onlineComics", "downloadDirectory"] as const,
     details: (sourceId: string, comicId: string) =>
       ["onlineComics", "details", sourceId, comicId] as const,
   },
@@ -44,6 +51,8 @@ export const queryKeys = {
       ["onlineNovels", "library", section] as const,
     following: () => ["onlineNovels", "following"] as const,
     downloads: () => ["onlineNovels", "downloads"] as const,
+    downloadDirectory: () => ["onlineNovels", "downloadDirectory"] as const,
+    downloadConcurrency: () => ["onlineNovels", "downloadConcurrency"] as const,
     details: (sourceId: string, novelId: string) =>
       ["onlineNovels", "details", sourceId, novelId] as const,
   },

@@ -72,7 +72,7 @@ export class OnlineNovelService {
       auth: this.auth,
       getDetails: (ref) => this.hubController.details(ref),
       isClosed,
-      onChanged: () => onChanged(),
+      onChanged,
     });
 
     this.registry.hydrateSavedSources();
