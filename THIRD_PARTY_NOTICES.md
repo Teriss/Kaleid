@@ -86,6 +86,31 @@ Microsoft SignalR JavaScript 客户端和 MessagePack 协议包固定为 10.0.11
 
 Copyright (C) 1999–2026 Igor Pavlov。主要代码使用 LGPL，部分使用 BSD 条款，RAR 解压部分另有 unRAR 限制；完整 `License.txt` 随 `resources/comic-runtime/` 提供。7-Zip 作为独立控制台进程处理本地归档，用户可用兼容版本替换该目录中的二进制。
 
-## 其他依赖
+## 原生 Rust 二进制与静态链接依赖
 
-原生 Rust 脚本运行时（`native/kaleid-core`、`native/kaleid-script-host`）使用 QuickJS（经由 `rquickjs`，MIT 许可）、`scraper`、`image`、`encoding_rs` 等 Rust 依赖，精确版本固定在 `native/Cargo.lock`。Cheerio、iconv-lite、Sharp 及其他前端/Node 依赖保留各自包内的版权和许可证，精确版本由 `package-lock.json` 固定；本项目的主体许可不覆盖或取消这些独立声明。
+Kaleid 在 `native/` Rust 工作区构建三个本地二进制组件（自身源码按 AGPL-3.0-only 发布），并在发布包中静态链接了以下上游开源 Rust crate（精确版本及校验和均固定在 `native/Cargo.lock`）：
+
+### `VideoHost.exe`（`native/video-host`）
+
+- `windows-sys`（MIT OR Apache-2.0）：Windows Win32 窗口托管、高 DPI 与原生消息子类化绑定。
+- `serde`、`serde_json`（MIT OR Apache-2.0）：宿主 stdin/stdout JSON 协议序列化。
+
+### `kaleid-script-host.exe`（`native/kaleid-script-host` + `native/kaleid-core`）
+
+- `rquickjs` 及内嵌 QuickJS C 引擎（MIT）：原生 QuickJS 沙箱脚本执行引擎。
+- `scraper`、`ego-tree`、`html5ever`、`selectors` 等 HTML/CSS 解析组件（ISC / MIT / Apache-2.0 / MPL-2.0 兼容子依赖）。
+- `image`、`fast_image_resize`（MIT OR Apache-2.0）：图片解码、校验与反混淆切图处理。
+- `encoding_rs`（Apache-2.0 OR MIT）、`flate2`、`base64`、`hex`、`url`、`uuid`、`rand`、`thiserror`、`serde`、`serde_json`（MIT OR Apache-2.0）。
+- RustCrypto 系列（`aes`、`cbc`、`ecb`、`cfb-mode`、`ofb`、`cipher`、`hmac`、`md-5`、`sha1`、`sha2`、`rsa`；MIT OR Apache-2.0）：脚本源加解密与摘要接口。
+
+### `kaleid-native.node`（`native/kaleid-native` + `native/kaleid-core`）
+
+- `napi`、`napi-derive`、`napi-build`（MIT）：Node-API / Electron 原生扩展绑定。
+- `walkdir`（Unlicense OR MIT）、`rayon`（MIT OR Apache-2.0）、`blake3`（CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception）：多线程媒体库扫描与文件哈希。
+- `lofty`（MIT OR Apache-2.0）：本地音频元数据与内嵌封面解析。
+- `zip`（MIT）、`sevenz-rust`（Apache-2.0）：本地 ZIP / CBZ / 7z / CB7 归档索引与读取。
+- `image`、`fast_image_resize`、`serde`、`serde_json`、`thiserror`（MIT OR Apache-2.0）：高速图片尺寸探针与缩略图生成。
+
+## 其他前端与 Node 依赖
+
+Cheerio、iconv-lite、Sharp、TanStack Query、Zustand、Zod、epubjs、PixiJS、Three.js 及其他前端/Node 依赖保留各自包内的版权和许可证，精确版本由 `package-lock.json` 固定；本项目的主体许可不覆盖或取消这些独立声明。

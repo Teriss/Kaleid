@@ -6,6 +6,13 @@ on:
       - main
       - "Teriss/**"
   pull_request:
+  workflow_dispatch:
+    inputs:
+      run_e2e:
+        description: "Run Electron E2E smoke tests after build"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -57,8 +64,11 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path native/Cargo.toml
 
-      - name: Build native script host
+      - name: Build native Rust runtimes (kaleid-native, kaleid-script-host)
         run: npm run rust:prepare
+
+      - name: Prepare video runtime (VideoHost.exe)
+        run: npm run video:prepare
 
       - name: Typecheck
         run: npm run typecheck
@@ -66,5 +76,15 @@ jobs:
       - name: Unit tests
         run: npm run test:unit
 
+      - name: Video unit tests
+        run: npm run test:video
+
       - name: Build
         run: npm run build
+
+      - name: Verify source bundle
+        run: npm run source:bundle
+
+      - name: Optional Electron E2E smoke suite
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_e2e }}
+        run: npm run test:e2e:smoke

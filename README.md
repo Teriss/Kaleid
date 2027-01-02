@@ -18,6 +18,7 @@
   <a href="#installation">下载安装</a> ·
   <a href="#start">快速上手</a> ·
   <a href="docs/source-api.md">漫画与小说源 API</a> ·
+  <a href="docs/architecture.md">架构与原生核心</a> ·
   <a href="#credits">致谢与许可</a>
 </p>
 
@@ -143,6 +144,8 @@ npm run dist
 ```
 
 首次开发或构建会联网准备固定版本的漫画、视频运行组件。安装包输出到 `release/`，项目源码归档为 `artifacts/Kaleid-Source.zip`；发布安装包时应同时提供匹配的源码和第三方许可材料，并将 electron-builder 生成的 `latest.yml` 与安装包作为同一 GitHub Release 的附件，以启用应用内更新。
+
+有关 Rust 工作区（`kaleid-core`、`kaleid-native`、`kaleid-script-host`、`video-host`）、统一 SQLite + FTS5 数据层与测试入口说明，请参阅 [架构与原生核心文档](docs/architecture.md)。
 
 </details>
 
