@@ -640,8 +640,12 @@ export class NovelStore {
             hash = excluded.hash,
             script = excluded.script,
             has_script = 1,
+            has_settings = CASE WHEN novel_sources.deleted_at IS NOT NULL THEN 0 ELSE novel_sources.has_settings END,
+            enabled = CASE WHEN novel_sources.deleted_at IS NOT NULL THEN excluded.enabled ELSE novel_sources.enabled END,
             meta_json = excluded.meta_json,
+            settings_json = CASE WHEN novel_sources.deleted_at IS NOT NULL THEN '{}' ELSE novel_sources.settings_json END,
             script_settings_json = excluded.script_settings_json,
+            runtime_data_json = CASE WHEN novel_sources.deleted_at IS NOT NULL THEN '{}' ELSE novel_sources.runtime_data_json END,
             error = excluded.error,
             updated_at = excluded.updated_at,
             deleted_at = NULL`,
@@ -674,6 +678,7 @@ export class NovelStore {
             has_settings = 1,
             enabled = excluded.enabled,
             settings_json = excluded.settings_json,
+            runtime_data_json = CASE WHEN novel_sources.deleted_at IS NOT NULL THEN '{}' ELSE novel_sources.runtime_data_json END,
             updated_at = excluded.updated_at,
             deleted_at = NULL`,
         )
@@ -1055,6 +1060,7 @@ export class NovelStore {
           `UPDATE novel_sources
            SET has_script = 0,
                script = '',
+               runtime_data_json = CASE WHEN has_settings = 0 THEN '{}' ELSE runtime_data_json END,
                deleted_at = CASE WHEN has_settings = 0 THEN ? ELSE deleted_at END,
                updated_at = ?
            WHERE id = ? AND deleted_at IS NULL`,
@@ -1068,6 +1074,7 @@ export class NovelStore {
           `UPDATE novel_sources
            SET has_settings = 0,
                settings_json = '{}',
+               runtime_data_json = CASE WHEN has_script = 0 THEN '{}' ELSE runtime_data_json END,
                deleted_at = CASE WHEN has_script = 0 THEN ? ELSE deleted_at END,
                updated_at = ?
            WHERE id = ? AND deleted_at IS NULL`,
@@ -1080,7 +1087,7 @@ export class NovelStore {
         .prepare(
           `UPDATE novel_sources
            SET runtime_data_json = '{}', updated_at = ?
-           WHERE id = ? AND deleted_at IS NULL`,
+           WHERE id = ?`,
         )
         .run(now, id);
       return;
@@ -1091,6 +1098,8 @@ export class NovelStore {
           `UPDATE novels
            SET has_details = 0,
                details_json = NULL,
+               last_chapter_id = NULL,
+               opened_at = CASE WHEN summary_json IS NULL THEN NULL ELSE opened_at END,
                deleted_at = CASE WHEN summary_json IS NULL THEN ? ELSE deleted_at END,
                updated_at = ?
            WHERE book_key = ? AND deleted_at IS NULL`,
@@ -1107,6 +1116,8 @@ export class NovelStore {
         .prepare(
           `UPDATE novels
            SET summary_json = NULL,
+               opened_at = CASE WHEN has_details = 0 THEN NULL ELSE opened_at END,
+               last_chapter_id = CASE WHEN has_details = 0 THEN NULL ELSE last_chapter_id END,
                deleted_at = CASE WHEN has_details = 0 THEN ? ELSE deleted_at END,
                updated_at = ?
            WHERE book_key = ? AND deleted_at IS NULL`,

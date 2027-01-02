@@ -201,6 +201,7 @@ export class OnlineNovelService {
     return this.downloadManager.clearCache();
   }
   close() {
+    if (this.closed) return;
     this.closed = true;
     this.change.dispose();
     this.downloadManager.close();

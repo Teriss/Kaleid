@@ -187,6 +187,7 @@ export class OnlineComicService implements Omit<
   ) => this.downloadManager.downloadAction(id, action);
 
   close() {
+    if (this.closed) return;
     this.closed = true;
     this.change.dispose();
     this.hubController.close();

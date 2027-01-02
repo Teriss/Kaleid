@@ -789,16 +789,17 @@ export function installMusic(
       getMain()?.webContents.send("music:command", command, value);
     },
   });
-  let quitting = false;
-  app.on("before-quit", () => {
-    if (quitting) return;
-    quitting = true;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
     mini.destroy();
     void bridges.get("qq-backend")?.stop();
     void bridges.get("ytm")?.shutdown();
     musicStore.close();
-  });
+  };
   return {
+    close,
     closeWindows() {
       mini.close();
     },

@@ -975,6 +975,33 @@ describe("FTS5 unified search index", () => {
       expect(unified.search("NOT OR AND").map((r) => r.entityId)).toEqual([
         "n-special",
       ]);
+
+      // Verify FTS savepoints work safely inside outer transactions (both commit & rollback).
+      unified.transaction(() => {
+        unified.upsertSearchDocument({
+          entityType: "novel",
+          entityId: "n-tx-commit",
+          sourceId: "s1",
+          title: "事务提交测试",
+        });
+        expect(unified.rebuildSearchIndex()).toBe(2);
+      });
+      expect(unified.search("事务提交").map((r) => r.entityId)).toEqual([
+        "n-tx-commit",
+      ]);
+
+      expect(() =>
+        unified.transaction(() => {
+          unified.upsertSearchDocument({
+            entityType: "novel",
+            entityId: "n-tx-rollback",
+            sourceId: "s1",
+            title: "事务回滚测试",
+          });
+          throw new Error("force rollback");
+        }),
+      ).toThrow("force rollback");
+      expect(unified.search("事务回滚")).toHaveLength(0);
     } finally {
       unified.close();
     }

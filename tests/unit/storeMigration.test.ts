@@ -421,12 +421,70 @@ describe("Upgraded unified stores integration against legacy fixtures", () => {
     novelStore.clear("cache");
     expect(novelStore.get("cache", nChKey)).toBeUndefined();
 
-    // Uninstalling a novel source soft-deletes source-script, source, and source-data
+    // Uninstalling a novel source soft-deletes source-script, source, and clears source-data
+    // without leaking runtime_data_json across reinstall of the same source ID.
     novelStore.delete("source-script", "lns");
     novelStore.delete("source", "lns");
     novelStore.delete("source-data", "lns");
     expect(novelStore.all("source-script")).toHaveLength(0);
     expect(novelStore.get("source", "lns")).toBeUndefined();
+    expect(novelStore.get("source-data", "lns")).toBeUndefined();
+
+    // Reinstalling the same source ID must start with clean empty runtime_data_json & settings
+    novelStore.set("source-script", "lns", {
+      id: "lns",
+      script: "class LnsV2 extends NovelSource {}",
+      url: "https://example.org/lns-v2.js",
+      hash: "nh2",
+      meta: {
+        apiVersion: 1,
+        id: "lns",
+        name: "测试书架 v2",
+        version: "2.0.0",
+        url: "https://example.org/",
+        capabilities: {
+          search: true,
+          latest: true,
+          popular: true,
+          login: [],
+          exportEpub: false,
+        },
+        settings: {},
+      },
+      settings: { enabled: true },
+    });
+    expect(novelStore.get("source-data", "lns")).toEqual({});
+    expect(novelStore.get("source", "lns")).toBeUndefined();
+
+    // Book/summary tombstone hygiene: deleting book clears last_chapter_id; deleting both clears opened_at
+    novelStore.delete("book", nKey);
+    const afterBookDelete = unified.db
+      .prepare(
+        "SELECT has_details, last_chapter_id, deleted_at FROM novels WHERE book_key = ?",
+      )
+      .get(nKey) as {
+      has_details: number;
+      last_chapter_id: string | null;
+      deleted_at: number | null;
+    };
+    expect(afterBookDelete.has_details).toBe(0);
+    expect(afterBookDelete.last_chapter_id).toBeNull();
+    expect(afterBookDelete.deleted_at).toBeNull(); // summary still active
+
+    novelStore.delete("summary", nKey);
+    const afterBothDelete = unified.db
+      .prepare(
+        "SELECT opened_at, last_chapter_id, deleted_at FROM novels WHERE book_key = ?",
+      )
+      .get(nKey) as {
+      opened_at: number | null;
+      last_chapter_id: string | null;
+      deleted_at: number | null;
+    };
+    expect(afterBothDelete.opened_at).toBeNull();
+    expect(afterBothDelete.last_chapter_id).toBeNull();
+    expect(afterBothDelete.deleted_at).toBeTypeOf("number");
+    expect(novelStore.searchNovels("香辛料")).toHaveLength(0);
 
     // ---- MusicStore checks ----
     const kv = musicStore.asKvStore();

@@ -1,4 +1,4 @@
-import { app, type BrowserWindow } from "electron";
+import type { BrowserWindow } from "electron";
 import { IPC_CHANNELS, ONLINE_NOVELS_IPC_CONTRACTS } from "../../shared/ipc";
 import { mainWindowSenderVerifier, registerIpcDispatch } from "../ipcRouter";
 import type { OnlineNovelService } from "./index";
@@ -17,5 +17,4 @@ export function registerOnlineNovelsIpc(
         service[method as keyof OnlineNovelService] as (...a: any[]) => unknown
       ).apply(service, [...args]),
   });
-  app.once("will-quit", () => service.close());
 }

@@ -93,6 +93,25 @@ export function flattenComicTags(tags: unknown): string {
   return "";
 }
 
+let savepointCounter = 0;
+
+function runInSavepoint<T>(db: DatabaseSync, fn: () => T): T {
+  const sp = `sp_fts_${++savepointCounter}`;
+  db.exec(`SAVEPOINT ${sp}`);
+  try {
+    const result = fn();
+    db.exec(`RELEASE SAVEPOINT ${sp}`);
+    return result;
+  } catch (error) {
+    try {
+      db.exec(`ROLLBACK TO SAVEPOINT ${sp}; RELEASE SAVEPOINT ${sp};`);
+    } catch {
+      // Ignore secondary rollback errors.
+    }
+    throw error;
+  }
+}
+
 export function upsertSearchDocument(
   db: DatabaseSync,
   doc: FtsDocumentInput,
@@ -106,52 +125,54 @@ export function upsertSearchDocument(
   const description = doc.description ?? "";
   const extraText = doc.extraText ?? "";
 
-  db.prepare(
-    `INSERT INTO search_documents (
-      entity_type, entity_id, source_id, title, subtitle, author, tags, description, extra_text, updated_at, deleted_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-    ON CONFLICT(entity_type, entity_id) DO UPDATE SET
-      source_id = excluded.source_id,
-      title = excluded.title,
-      subtitle = excluded.subtitle,
-      author = excluded.author,
-      tags = excluded.tags,
-      description = excluded.description,
-      extra_text = excluded.extra_text,
-      updated_at = excluded.updated_at,
-      deleted_at = NULL`,
-  ).run(
-    doc.entityType,
-    doc.entityId,
-    sourceId,
-    title,
-    subtitle,
-    author,
-    tags,
-    description,
-    extraText,
-    now,
-  );
+  runInSavepoint(db, () => {
+    db.prepare(
+      `INSERT INTO search_documents (
+        entity_type, entity_id, source_id, title, subtitle, author, tags, description, extra_text, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+        source_id = excluded.source_id,
+        title = excluded.title,
+        subtitle = excluded.subtitle,
+        author = excluded.author,
+        tags = excluded.tags,
+        description = excluded.description,
+        extra_text = excluded.extra_text,
+        updated_at = excluded.updated_at,
+        deleted_at = NULL`,
+    ).run(
+      doc.entityType,
+      doc.entityId,
+      sourceId,
+      title,
+      subtitle,
+      author,
+      tags,
+      description,
+      extraText,
+      now,
+    );
 
-  db.prepare(
-    "DELETE FROM search_fts WHERE entity_type = ? AND entity_id = ?",
-  ).run(doc.entityType, doc.entityId);
+    db.prepare(
+      "DELETE FROM search_fts WHERE entity_type = ? AND entity_id = ?",
+    ).run(doc.entityType, doc.entityId);
 
-  db.prepare(
-    `INSERT INTO search_fts (
-      entity_type, entity_id, source_id, title, subtitle, author, tags, description, extra_text
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    doc.entityType,
-    doc.entityId,
-    sourceId,
-    tokenizeForFts(title),
-    tokenizeForFts(subtitle),
-    tokenizeForFts(author),
-    tokenizeForFts(tags),
-    tokenizeForFts(description),
-    tokenizeForFts(extraText),
-  );
+    db.prepare(
+      `INSERT INTO search_fts (
+        entity_type, entity_id, source_id, title, subtitle, author, tags, description, extra_text
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      doc.entityType,
+      doc.entityId,
+      sourceId,
+      tokenizeForFts(title),
+      tokenizeForFts(subtitle),
+      tokenizeForFts(author),
+      tokenizeForFts(tags),
+      tokenizeForFts(description),
+      tokenizeForFts(extraText),
+    );
+  });
 }
 
 export function deleteSearchDocument(
@@ -160,15 +181,17 @@ export function deleteSearchDocument(
   entityId: string,
   now = Date.now(),
 ): void {
-  db.prepare(
-    `UPDATE search_documents
-     SET deleted_at = ?, updated_at = ?
-     WHERE entity_type = ? AND entity_id = ? AND deleted_at IS NULL`,
-  ).run(now, now, entityType, entityId);
+  runInSavepoint(db, () => {
+    db.prepare(
+      `UPDATE search_documents
+       SET deleted_at = ?, updated_at = ?
+       WHERE entity_type = ? AND entity_id = ? AND deleted_at IS NULL`,
+    ).run(now, now, entityType, entityId);
 
-  db.prepare(
-    "DELETE FROM search_fts WHERE entity_type = ? AND entity_id = ?",
-  ).run(entityType, entityId);
+    db.prepare(
+      "DELETE FROM search_fts WHERE entity_type = ? AND entity_id = ?",
+    ).run(entityType, entityId);
+  });
 }
 
 export function searchFts(
@@ -224,43 +247,45 @@ export function searchFts(
 }
 
 export function rebuildSearchFts(db: DatabaseSync): number {
-  db.exec("DELETE FROM search_fts");
-  const rows = db
-    .prepare(
-      `SELECT entity_type, entity_id, source_id, title, subtitle, author, tags, description, extra_text
-       FROM search_documents
-       WHERE deleted_at IS NULL`,
-    )
-    .all() as {
-    entity_type: string;
-    entity_id: string;
-    source_id: string;
-    title: string;
-    subtitle: string;
-    author: string;
-    tags: string;
-    description: string;
-    extra_text: string;
-  }[];
+  return runInSavepoint(db, () => {
+    db.exec("DELETE FROM search_fts");
+    const rows = db
+      .prepare(
+        `SELECT entity_type, entity_id, source_id, title, subtitle, author, tags, description, extra_text
+         FROM search_documents
+         WHERE deleted_at IS NULL`,
+      )
+      .all() as {
+      entity_type: string;
+      entity_id: string;
+      source_id: string;
+      title: string;
+      subtitle: string;
+      author: string;
+      tags: string;
+      description: string;
+      extra_text: string;
+    }[];
 
-  const insert = db.prepare(
-    `INSERT INTO search_fts (
-      entity_type, entity_id, source_id, title, subtitle, author, tags, description, extra_text
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-
-  for (const row of rows) {
-    insert.run(
-      row.entity_type,
-      row.entity_id,
-      row.source_id,
-      tokenizeForFts(row.title),
-      tokenizeForFts(row.subtitle),
-      tokenizeForFts(row.author),
-      tokenizeForFts(row.tags),
-      tokenizeForFts(row.description),
-      tokenizeForFts(row.extra_text),
+    const insert = db.prepare(
+      `INSERT INTO search_fts (
+        entity_type, entity_id, source_id, title, subtitle, author, tags, description, extra_text
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
-  }
-  return rows.length;
+
+    for (const row of rows) {
+      insert.run(
+        row.entity_type,
+        row.entity_id,
+        row.source_id,
+        tokenizeForFts(row.title),
+        tokenizeForFts(row.subtitle),
+        tokenizeForFts(row.author),
+        tokenizeForFts(row.tags),
+        tokenizeForFts(row.description),
+        tokenizeForFts(row.extra_text),
+      );
+    }
+    return rows.length;
+  });
 }

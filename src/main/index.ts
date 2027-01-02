@@ -82,6 +82,7 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 let window: BrowserWindow | null = null;
+let shutdownServices: (() => void) | undefined;
 const bindWindowControls = installWindowControls(() => window);
 let appTheme: Settings["theme"] = "dark";
 const updatesSupported = app.isPackaged && process.platform === "win32";
@@ -487,10 +488,11 @@ void app
       networkProxy,
       unifiedDb,
     );
-    app.once("before-quit", () => {
+    shutdownServices = () => {
+      musicService.close();
       onlineComics.close();
       onlineNovels.close();
-    });
+    };
     const videoOverlay = installVideoOverlay(() => window);
     const videoService = installVideo(() => window, call, videoOverlay);
     service = utilityProcess.fork(path.join(here, "worker.js"), [], {
@@ -1071,6 +1073,8 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 app.on("will-quit", () => {
+  shutdownServices?.();
+  shutdownServices = undefined;
   service?.kill();
   closeSharedUnifiedDatabase();
 });

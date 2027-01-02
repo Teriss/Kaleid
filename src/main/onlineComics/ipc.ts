@@ -1,4 +1,4 @@
-import { app, type BrowserWindow } from "electron";
+import type { BrowserWindow } from "electron";
 import { IPC_CHANNELS, ONLINE_COMICS_IPC_CONTRACTS } from "../../shared/ipc";
 import { mainWindowSenderVerifier, registerIpcDispatch } from "../ipcRouter";
 import type { OnlineComicService } from "./index";
@@ -17,5 +17,4 @@ export function registerOnlineComicsIpc(
         service[method as keyof OnlineComicService] as (...a: any[]) => any
       )(...args),
   });
-  app.once("will-quit", () => service.close());
 }
