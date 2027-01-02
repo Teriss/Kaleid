@@ -223,14 +223,33 @@ export function useShowcase(props: LayoutProps, kind: ShowcaseKind) {
     latest.current.select?.(entry, at);
     latest.current.contextMenu?.(entry, at, event);
   }
+  const revealConsumed = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (!snapshot.ready) return;
     ++serial.current;
     cancel();
     drag.current = null;
     externalDragging.current = false;
-    move(resolveFocusIndex(source, latest.current.memory));
-    setMoving(false);
+    const nextIndex = resolveFocusIndex(source, latest.current.memory);
+    const shouldReveal =
+      Boolean(latest.current.memory.revealFocus) &&
+      revealConsumed.current !== memory.focusRequest;
+    revealConsumed.current = memory.focusRequest;
+    if (shouldReveal && latest.current.interactive && !reduced && !hidden && source.total > 1) {
+      let targetSlot = nextIndex;
+      if (modeRef.current === "infinite") {
+        const currentSlot = Math.round(position.current);
+        const currentMod = showcaseIndex(currentSlot, source.total);
+        let delta = nextIndex - currentMod;
+        if (delta > source.total / 2) delta -= source.total;
+        if (delta < -source.total / 2) delta += source.total;
+        targetSlot = currentSlot + delta;
+      }
+      centre(targetSlot);
+    } else {
+      move(nextIndex);
+      setMoving(false);
+    }
     if (latest.current.memory.revealFocus)
       latest.current.remember({ revealFocus: false });
   }, [source, snapshot.ready, snapshot.refreshSerial, memory.focusRequest]);

@@ -89,6 +89,7 @@ export interface MusicAPI {
     endpoint: string,
     init?: { method?: string; body?: string },
   ): Promise<{ status: number; body: unknown }>;
+  authSessions(): Promise<{ netease: boolean; qq: boolean }>;
   request(
     provider: MusicProviderId,
     operation: string,

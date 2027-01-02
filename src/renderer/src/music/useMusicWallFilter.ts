@@ -47,6 +47,7 @@ export default function useMusicWallFilter(
   remember: (value: Partial<BrowseMemory>) => void,
 ) {
   const [query, setQuery] = useState("");
+  const [, setRevealSerial] = useState(0);
   const saved = useRef<
     | {
         items: MediaItem[];
@@ -131,6 +132,17 @@ export default function useMusicWallFilter(
     memory: filteredMemory.current,
     remember: (patch: Partial<BrowseMemory>) =>
       Object.assign(filteredMemory.current, patch),
+    reveal: (patch: Partial<BrowseMemory>) => {
+      Object.assign(filteredMemory.current, {
+        ...patch,
+        revealFocus: true,
+        focusRequest: Math.max(
+          Date.now(),
+          (filteredMemory.current.focusRequest ?? 0) + 1,
+        ),
+      });
+      setRevealSerial((serial) => serial + 1);
+    },
     loaded: saved.current?.items.length ?? base.cacheSize,
     originalTotal: saved.current?.total ?? base.total,
     originalIndex: (id: string) =>

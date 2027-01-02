@@ -38,6 +38,7 @@ export interface LayoutProps {
   openSingle?(item: MediaItem, index: number): Promise<boolean | undefined>;
   resolveSingle?(item: MediaItem): Promise<MediaItem | undefined>;
   playInline?(item: MediaItem, index: number, anchor: MediaItem): Promise<void>;
+  playCardMusic?(item: MediaItem, index: number): void | Promise<void>;
   onBrowseMotion?(keepControls?: boolean): void;
   cardVideo?: {
     id: string;
@@ -115,7 +116,17 @@ export function canHandleKey(event: KeyboardEvent, interactive: boolean) {
     )
   );
 }
-function WallMusicControls({ item }: { item: MediaItem }) {
+function WallMusicControls({
+  item,
+  index,
+  playCardMusic,
+  expand,
+}: {
+  item: MediaItem;
+  index: number;
+  playCardMusic?(item: MediaItem, index: number): void | Promise<void>;
+  expand(): void;
+}) {
   const trackId = usePlayback((state) => state.track?.id);
   const playing = usePlayback((state) => state.playing);
   const queued = usePlayback((state) => state.queueIds.includes(item.id));
@@ -134,6 +145,7 @@ function WallMusicControls({ item }: { item: MediaItem }) {
         aria-label={current && playing ? "暂停音乐" : "播放音乐"}
         onClick={() => {
           if (current) usePlayback.getState().toggle();
+          else if (playCardMusic) void playCardMusic(item, index);
           else usePlayback.getState().play(item);
         }}
       >
@@ -154,7 +166,11 @@ function WallMusicControls({ item }: { item: MediaItem }) {
       <button
         type="button"
         aria-label="展开音乐播放器"
-        onClick={() => usePlayback.setState({ expanded: true })}
+        onClick={() => {
+          if (current)
+            usePlayback.setState({ expanded: true, queueVisible: false });
+          else expand();
+        }}
       >
         <Maximize2 size={13} />
       </button>
@@ -186,6 +202,7 @@ export function Poster({
   selected = false,
   select,
   contextMenu,
+  playCardMusic,
   removeRecent,
   richComic = false,
   mode = "wall",
@@ -200,6 +217,7 @@ export function Poster({
   selected?: boolean;
   select?(item: MediaItem, index: number, event?: ReactMouseEvent): void;
   contextMenu?(item: MediaItem, index: number, event: ReactMouseEvent): void;
+  playCardMusic?(item: MediaItem, index: number): void | Promise<void>;
   removeRecent?(item: MediaItem): void | Promise<void>;
   richComic?: boolean;
   mode?: "wall" | "spatial" | "grid";
@@ -317,7 +335,14 @@ export function Poster({
         item.type === "music" &&
         !item.kind &&
         active &&
-        mode !== "grid" && <WallMusicControls item={item} />}
+        mode !== "grid" && (
+          <WallMusicControls
+            item={item}
+            index={index}
+            playCardMusic={playCardMusic}
+            expand={activate}
+          />
+        )}
     </article>
   );
 }

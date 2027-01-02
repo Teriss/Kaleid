@@ -25,6 +25,7 @@ export default function SpatialGrid({
   remember,
   open,
   openSingle,
+  playCardMusic,
   favorite,
   selected,
   clearFocus,
@@ -377,6 +378,7 @@ export default function SpatialGrid({
       style={style}
       select={select}
       activate={() => activate(at)}
+      playCardMusic={playCardMusic}
       contextMenu={contextMenu}
       favorite={favorite}
       removeRecent={removeRecent}

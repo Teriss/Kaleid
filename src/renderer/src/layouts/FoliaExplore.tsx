@@ -1,5 +1,11 @@
-import { useEffect, useState } from "react";
-import { Backdrop, Poster, useViewport, type LayoutProps } from "./shared";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Backdrop,
+  Poster,
+  resolveFocusIndex,
+  useViewport,
+  type LayoutProps,
+} from "./shared";
 import type { MediaItem } from "../../../shared/types";
 import { musicItems } from "../music/catalog";
 
@@ -7,6 +13,7 @@ import { musicItems } from "../music/catalog";
 export default function FoliaExplore({
   source,
   scope,
+  memory,
   open,
   select,
   selected,
@@ -19,6 +26,7 @@ export default function FoliaExplore({
   const { ref, width, height } = useViewport(),
     [scroll, setScroll] = useState(0),
     [recent, setRecent] = useState<MediaItem[]>([]);
+  const consumedFocus = useRef<number | undefined>(undefined);
   const columns = Math.max(2, Math.floor((width - 120) / 210));
   const sections = source.getSnapshot().sections.length
     ? source.getSnapshot().sections
@@ -67,6 +75,45 @@ export default function FoliaExplore({
   useEffect(() => {
     void source.ensure(indices.split(",").filter(Boolean).map(Number));
   }, [source, indices]);
+  useLayoutEffect(() => {
+    if (
+      !ref.current ||
+      !source.getSnapshot().ready ||
+      !memory.revealFocus ||
+      consumedFocus.current === memory.focusRequest
+    )
+      return;
+    consumedFocus.current = memory.focusRequest;
+    const focusIndex = resolveFocusIndex(source, memory);
+    let cursorTop = recent.length ? 250 : 0;
+    let targetTop: number | undefined;
+    for (const section of sections) {
+      cursorTop += 55;
+      if (
+        focusIndex >= section.start &&
+        focusIndex < section.start + section.count
+      ) {
+        const localIndex = focusIndex - section.start;
+        targetTop = cursorTop + Math.floor(localIndex / columns) * 280;
+        break;
+      }
+      cursorTop += Math.ceil(section.count / columns) * 280 + 25;
+    }
+    if (targetTop !== undefined) {
+      const nextScroll = Math.max(0, targetTop - Math.max(0, height - 280) / 2);
+      ref.current.scrollTop = nextScroll;
+      setScroll(nextScroll);
+    }
+    remember({ revealFocus: false });
+  }, [
+    source,
+    source.getSnapshot().ready,
+    memory.focusRequest,
+    memory.revealFocus,
+    columns,
+    height,
+    recent.length,
+  ]);
   const focus = (item: MediaItem, index: number) => {
     select?.(item, index);
     remember({ focusId: item.id, focusIndex: index });

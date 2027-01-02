@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { FolderOpen, LoaderCircle, Plus } from "lucide-react";
 import type { MediaItem, MediaType } from "../../../shared/types";
 import { typeInfo } from "../components";
@@ -66,9 +66,107 @@ export default function MediaViewport({
     libraries,
   } = session;
 
+  const activeSource = wallFilter.active ? wallFilter.source : media.source;
+  const activeReady = activeSource.getSnapshot().ready;
+  const playingTrackId = usePlayback((state) => state.track?.id);
+  const previousTrackId = useRef<string | undefined>(playingTrackId);
+
+  useEffect(() => {
+    const previousId = previousTrackId.current;
+    previousTrackId.current = playingTrackId;
+    if (!playingTrackId || playingTrackId === previousId) return;
+    if (!usePlayback.getState().playing) return;
+    if (
+      !booted ||
+      !activeReady ||
+      !activeSource.total ||
+      (currentType !== "music" && activeSource.query.type !== "music") ||
+      scope.view === "libraries" ||
+      scope.view === "comic" ||
+      scope.view === "novel"
+    )
+      return;
+
+    let live = true;
+    const locateCurrentTrack = async () => {
+      let index = activeSource.indexOfId(playingTrackId);
+      if (index < 0 && !activeSource.external) {
+        try {
+          const probe = await window.media.query({
+            ...activeSource.query,
+            offset: 0,
+            limit: 1,
+            anchorId: playingTrackId,
+          });
+          if (!live || usePlayback.getState().track?.id !== playingTrackId)
+            return;
+          if (
+            typeof probe.anchorIndex === "number" &&
+            probe.anchorIndex >= 0 &&
+            probe.anchorIndex < activeSource.total
+          ) {
+            const candidate = await activeSource.at(probe.anchorIndex);
+            if (candidate?.id === playingTrackId) index = probe.anchorIndex;
+          }
+        } catch {
+          // Ignore probe errors if the track belongs to another scope.
+        }
+      }
+      if (index < 0 && activeSource.external && !wallFilter.active) {
+        const queueIndex = usePlayback
+          .getState()
+          .queueIds.indexOf(playingTrackId);
+        if (queueIndex >= 0 && queueIndex < activeSource.total) {
+          const candidate = await activeSource.at(queueIndex);
+          if (candidate?.id === playingTrackId) index = queueIndex;
+        }
+      }
+      if (
+        !live ||
+        index < 0 ||
+        usePlayback.getState().track?.id !== playingTrackId
+      )
+        return;
+      const item = activeSource.peek(index) ?? (await activeSource.at(index));
+      if (
+        !live ||
+        !item ||
+        item.id !== playingTrackId ||
+        usePlayback.getState().track?.id !== playingTrackId
+      )
+        return;
+      const currentMemory = wallFilter.active
+        ? wallFilter.memory
+        : memoryRef.current;
+      if (currentMemory.focusId === item.id) return;
+      const focusPatch = {
+        focusId: item.id,
+        focusIndex: index,
+        wallFocusedSlotKey: undefined,
+        carouselPosition: index,
+        galleryOffset: undefined,
+        verticalGalleryOffset: undefined,
+        scrollTop: undefined,
+        spatialCamera: undefined,
+      };
+      actions.focusItem(
+        item,
+        wallFilter.active
+          ? Math.max(0, wallFilter.originalIndex(item.id))
+          : index,
+      );
+      if (wallFilter.active) wallFilter.reveal(focusPatch);
+      else nav.revealFocus(focusPatch);
+    };
+    void locateCurrentTrack();
+    return () => {
+      live = false;
+    };
+  }, [playingTrackId, booted, activeReady, activeSource, currentType, scope.view]);
+
   const layoutProps = {
     scope,
-    source: wallFilter.active ? wallFilter.source : media.source,
+    source: activeSource,
     memory: wallFilter.active ? wallFilter.memory : memoryRef.current,
     remember: wallFilter.active ? wallFilter.remember : nav.remember,
     open: (item: MediaItem, index: number) => {
@@ -106,6 +204,14 @@ export default function MediaViewport({
       memory.layout === "recordCrate" || memory.layout === "screeningRoom"
         ? actions.playInline
         : undefined,
+    playCardMusic: (item: MediaItem, index: number) =>
+      actions.playInline(
+        item,
+        wallFilter.active
+          ? Math.max(0, wallFilter.originalIndex(item.id))
+          : index,
+        item,
+      ),
     onBrowseMotion:
       memory.layout === "screeningRoom"
         ? (keepControls?: boolean) => actions.stopCardPlayback(keepControls)

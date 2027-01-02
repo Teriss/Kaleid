@@ -2822,6 +2822,27 @@ select {
 .music-stage > header .eyebrow {
   flex: 0 0 auto;
 }
+.music-stage > header .music-stage-back {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px 6px 8px;
+  border-radius: 999px;
+  background: var(--ui-222d);
+  color: var(--ui-eee);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  backdrop-filter: blur(12px);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.music-stage > header .music-stage-back:hover {
+  background: var(--ui-333);
+  color: var(--app-text);
+}
 .music-stage .stage-header-actions {
   flex: 0 1 auto;
   flex-wrap: wrap;

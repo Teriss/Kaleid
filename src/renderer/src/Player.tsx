@@ -11,6 +11,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
+  ChevronLeft,
   Music2,
   Pause,
   Play,
@@ -688,7 +689,12 @@ export default function Player({
     }
   }, [state.volume, state.muted]);
   useEffect(() => {
-    if (audio.current && track && Number.isFinite(state.seek.value))
+    if (
+      state.seek.serial > 0 &&
+      audio.current &&
+      track &&
+      Number.isFinite(state.seek.value)
+    )
       audio.current.currentTime = state.seek.value;
   }, [state.seek.serial]);
   useEffect(() => {
@@ -922,10 +928,18 @@ export default function Player({
           usePlayback.setState({
             duration: Number.isFinite(element.duration) ? element.duration : 0,
           });
-          element.currentTime = Math.min(
-            usePlayback.getState().position,
-            Math.max(0, element.duration - 0.5),
-          );
+          const savedPosition = usePlayback.getState().position;
+          if (
+            Number.isFinite(element.duration) &&
+            element.duration > 0.5 &&
+            savedPosition > 0 &&
+            Math.abs(element.currentTime - savedPosition) > 0.5
+          ) {
+            element.currentTime = Math.min(
+              savedPosition,
+              element.duration - 0.5,
+            );
+          }
         }}
       />
       {queueVisible && track && (
@@ -991,7 +1005,14 @@ export default function Player({
                   >
                     <button
                       className="queue-entry-main"
-                      onClick={() => usePlayback.getState().play(song)}
+                      onClick={() => {
+                        if (song.id === track.id) {
+                          if (!state.playing)
+                            usePlayback.setState({ playing: true });
+                        } else {
+                          usePlayback.getState().play(song);
+                        }
+                      }}
                     >
                       <span>{String(absoluteIndex + 1).padStart(2, "0")}</span>
                       <Cover item={song} />
@@ -1155,7 +1176,19 @@ export default function Player({
             }
           />
           <header>
-            <span className="eyebrow">正在播放</span>
+            <button
+              type="button"
+              className="back-button music-stage-back"
+              aria-label="返回"
+              onClick={() =>
+                closeDetail
+                  ? closeDetail()
+                  : usePlayback.setState({ expanded: false })
+              }
+            >
+              <ChevronLeft size={19} />
+              <span>返回</span>
+            </button>
             <div className="stage-header-actions">
               <button
                 className="text-button"

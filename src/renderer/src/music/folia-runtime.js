@@ -18,15 +18,33 @@ export function runtime() {
       getQqApiStatus: async () => ({ status: "running", port: 2 }),
       ytmRequest: (op, params) => window.music.request("ytm", op, params),
     };
-    loading =
-      import("../../../../vendor/folia/src/services/onlineMusic/providerRegistry").then(
-        (registry) => ({
-          list: registry.listOnlineMusicProviders,
-          provider: registry.requireOnlineMusicProvider,
-          register: registry.registerOnlineMusicProvider,
-          unregister: registry.unregisterOnlineMusicProvider,
-        }),
-      );
+    loading = Promise.all([
+      import("../../../../vendor/folia/src/services/onlineMusic/providerRegistry"),
+      import("../../../../vendor/folia/src/services/onlineMusic/providerStorage"),
+      window.music
+        ?.authSessions?.()
+        .catch(() => ({ netease: false, qq: false })) ??
+        Promise.resolve({ netease: false, qq: false }),
+    ]).then(([registry, storage, sessions]) => {
+      for (const providerId of ["netease", "qq"]) {
+        if (
+          sessions?.[providerId] &&
+          !storage.readProviderSessionValue(providerId, "cookie")
+        ) {
+          storage.writeProviderSessionValue(
+            providerId,
+            "cookie",
+            "main-process-session",
+          );
+        }
+      }
+      return {
+        list: registry.listOnlineMusicProviders,
+        provider: registry.requireOnlineMusicProvider,
+        register: registry.registerOnlineMusicProvider,
+        unregister: registry.unregisterOnlineMusicProvider,
+      };
+    });
   }
   return loading;
 }

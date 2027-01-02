@@ -6,7 +6,7 @@ import type { WallFlipStep } from "./wallModel";
 
 type Props = Pick<
   LayoutProps,
-  "favorite" | "select" | "contextMenu" | "removeRecent"
+  "favorite" | "select" | "contextMenu" | "removeRecent" | "playCardMusic"
 > & {
   tile: WallTile;
   item?: MediaItem;
@@ -143,6 +143,7 @@ function WallTileFace(props: Props) {
           favorite={props.favorite}
           select={props.select}
           contextMenu={props.contextMenu}
+          playCardMusic={props.playCardMusic}
           removeRecent={props.removeRecent}
         />
       </div>
@@ -161,6 +162,7 @@ export default memo(
     a.favorite === b.favorite &&
     a.select === b.select &&
     a.contextMenu === b.contextMenu &&
+    a.playCardMusic === b.playCardMusic &&
     a.removeRecent === b.removeRecent &&
     a.tile.key === b.tile.key &&
     a.tile.index === b.tile.index &&

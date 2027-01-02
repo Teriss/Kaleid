@@ -68,6 +68,27 @@ export function installMusic(
       ? safeStorage.decryptString(Buffer.from(stored, "base64"))
       : "";
   }
+  function readSecretSafe(key: string) {
+    try {
+      return secret(key);
+    } catch {
+      return "";
+    }
+  }
+  let neteaseAnonymousCookie = "";
+  const isNeteaseAnonymousCookie = (cookie: string) =>
+    /\bMUSIC_A=/.test(cookie) && !/\bMUSIC_U=/.test(cookie);
+  function readNeteaseUserCookie() {
+    const cookie = readSecretSafe("netease-cookie");
+    if (!cookie) return "";
+    if (isNeteaseAnonymousCookie(cookie)) {
+      // Recover from earlier versions where /register/anonimous overwrote the user cookie slot.
+      neteaseAnonymousCookie = cookie;
+      store.delete("netease-cookie");
+      return "";
+    }
+    return cookie;
+  }
   const load = (name: string) => loadCommonJS(path.join(root, name));
   let upgradeJob: Promise<void> | undefined;
   const upgrade = () =>
@@ -685,9 +706,20 @@ export function installMusic(
           "baseURL",
         ])
           delete params[key];
+        const isAnonymousRegister = target.pathname === "/register/anonimous";
+        const isAuthEndpoint =
+          target.pathname.startsWith("/login") ||
+          target.pathname === "/user/account" ||
+          target.pathname === "/logout";
+        const userCookie = isAnonymousRegister ? "" : readNeteaseUserCookie();
+        const requestCookie = isAnonymousRegister
+          ? ""
+          : isAuthEndpoint
+            ? userCookie
+            : userCookie || neteaseAnonymousCookie;
         const answer = await fn({
           ...params,
-          cookie: secret("netease-cookie"),
+          cookie: requestCookie,
           timeout: 25000,
         }).catch((error: any) => {
           if (error?.body) return error;
@@ -698,13 +730,24 @@ export function installMusic(
         status = answer.status || 200;
         body = answer.body;
         if (body?.cookie) {
-          secret("netease-cookie", body.cookie);
+          if (isAnonymousRegister || isNeteaseAnonymousCookie(String(body.cookie))) {
+            neteaseAnonymousCookie = String(body.cookie);
+          } else {
+            secret("netease-cookie", String(body.cookie));
+          }
           body.cookie = "main-process-session";
         }
         if (target.pathname === "/logout") store.delete("netease-cookie");
+        if (
+          !userCookie &&
+          requestCookie &&
+          [301, 401, 403].includes(Number(body?.code))
+        ) {
+          neteaseAnonymousCookie = "";
+        }
       } else {
         const backend = await qq();
-        const cookie = secret("qq-cookie");
+        const cookie = readSecretSafe("qq-cookie");
         if (cookie) target.searchParams.set("cookie", cookie);
         const response = await fetch(
           `http://127.0.0.1:${backend.getPort()}${target.pathname}${target.search}`,
@@ -718,13 +761,20 @@ export function installMusic(
         status = response.status;
         body = await response.json();
         if (body?.cookie) {
-          secret("qq-cookie", body.cookie);
+          secret("qq-cookie", String(body.cookie));
           body.cookie = "main-process-session";
         }
-        if (target.pathname === "/logout") store.delete("qq-cookie");
+        if (target.pathname === "/logout" || (status === 401 && cookie))
+          store.delete("qq-cookie");
       }
       remember(body);
       return { status, body };
+    }
+    if (method === "authSessions") {
+      return {
+        netease: Boolean(readNeteaseUserCookie()),
+        qq: Boolean(readSecretSafe("qq-cookie")),
+      };
     }
     if (method === "request") {
       const [provider, operation, params = {}] = args;

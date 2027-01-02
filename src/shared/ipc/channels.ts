@@ -156,6 +156,7 @@ export const MUSIC_IPC_METHODS = [
   "navidrome",
   "proxy",
   "http",
+  "authSessions",
   "request",
   "resource",
   "saveCatalog",

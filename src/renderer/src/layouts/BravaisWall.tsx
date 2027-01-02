@@ -462,12 +462,14 @@ export default function BravaisWall(props: LayoutProps) {
         previous = displayRef.current,
         m = migrateWallMemory(p.memory);
       const changed = previous.source !== p.source || previous.key !== key;
+      const revealOnly =
+        !changed && initialized.current && Boolean(p.memory.revealFocus);
       if (!changed && initialized.current && !p.memory.revealFocus) {
         setStageReady(true);
         return;
       }
       motion.stop();
-      setStageReady(false);
+      if (!revealOnly) setStageReady(false);
       const sameFamily = previous.source.query.type === p.source.query.type;
       const keepViewport = initialized.current && sameFamily;
       const nextMode = keepViewport
@@ -491,6 +493,9 @@ export default function BravaisWall(props: LayoutProps) {
             : { ...initialCamera }));
       if (!keepViewport && !m.wallManualScale)
         target = { ...target, scale: defaultWallScale(width) };
+      let nextAnchor = initialized.current
+        ? anchorRef.current
+        : (m.seam?.anchor ?? anchorRef.current);
       const index = resolveFocusIndex(p.source, m);
       let focused: WallTile | null = null;
       if (m.focusId && p.source.total) {
@@ -510,27 +515,46 @@ export default function BravaisWall(props: LayoutProps) {
             ? saved
             : nearestTile(index, target, p.source.total, nextMode, offset);
         if (
-          !initialized.current &&
-          (p.memory.revealFocus ||
+          p.memory.revealFocus ||
+          (!initialized.current &&
             p.memory.wallLayoutVersion !== WALL_LAYOUT_VERSION)
         ) {
           const rect =
             expandedBlock(focused, p.source.total, nextMode, offset).find(
               (t) => t.key === focused!.key,
             ) ?? focused;
-          target = {
-            x: rect.x + rect.width / 2,
-            y: rect.y + rect.height / 2,
-            scale: Math.max(
+          if (initialized.current) {
+            const scale = Math.max(
               0.45,
-              Math.min(defaultWallScale(width), (height - 160) / rect.height),
-            ),
-          };
+              Math.min(
+                camera.current.scale,
+                (height - 160) / rect.height,
+                (width - targetWidth - 48) / rect.width,
+              ),
+            );
+            target = constrain({
+              x:
+                rect.x +
+                rect.width / 2 +
+                ((rect.x < nextAnchor ? -1 : 1) * targetWidth) / (2 * scale),
+              y: rect.y + rect.height / 2,
+              scale,
+            });
+          } else {
+            target = {
+              x: rect.x + rect.width / 2,
+              y: rect.y + rect.height / 2,
+              scale: Math.max(
+                0.45,
+                Math.min(
+                  defaultWallScale(width),
+                  (height - 160) / rect.height,
+                ),
+              ),
+            };
+          }
         }
       }
-      let nextAnchor = initialized.current
-        ? anchorRef.current
-        : (m.seam?.anchor ?? anchorRef.current);
       if (!initialized.current && navigation && targetWidth > 0) {
         const screenX = width / 2 + (nextAnchor - target.x) * target.scale;
         const plan = blockSeamPlan({
@@ -662,7 +686,8 @@ export default function BravaisWall(props: LayoutProps) {
         wallTransition.direction === "back" &&
         Boolean(m.camera) &&
         !p.reducedMotion;
-      if (!returning) camera.current = target;
+      const animateReveal = revealOnly && !p.reducedMotion && p.interactive;
+      if (!returning && !animateReveal) camera.current = target;
       renderFrame();
       bounds.current = null;
       setCullCamera({ ...target });
@@ -675,7 +700,7 @@ export default function BravaisWall(props: LayoutProps) {
         wallStartSlotKey: start,
         wallFocusedSlotKey: focused?.key,
       });
-      if (returning) motion.travel(target);
+      if (returning || animateReveal) motion.travel(target);
       else persist();
     };
     void commit();
@@ -820,7 +845,10 @@ export default function BravaisWall(props: LayoutProps) {
     [persist],
   );
   const handlers = useMemo<
-    Pick<LayoutProps, "favorite" | "select" | "contextMenu" | "removeRecent">
+    Pick<
+      LayoutProps,
+      "favorite" | "select" | "contextMenu" | "removeRecent" | "playCardMusic"
+    >
   >(
     () => ({
       favorite: (item) => latest.current.favorite(item),
@@ -829,6 +857,8 @@ export default function BravaisWall(props: LayoutProps) {
       contextMenu: (item, index, event) =>
         latest.current.contextMenu?.(item, index, event),
       removeRecent: (item) => latest.current.removeRecent?.(item),
+      playCardMusic: (item, index) =>
+        latest.current.playCardMusic?.(item, index),
     }),
     [],
   );
@@ -1014,6 +1044,7 @@ export default function BravaisWall(props: LayoutProps) {
                 favorite={handlers.favorite}
                 select={handlers.select}
                 contextMenu={handlers.contextMenu}
+                playCardMusic={handlers.playCardMusic}
                 removeRecent={
                   props.removeRecent ? handlers.removeRecent : undefined
                 }

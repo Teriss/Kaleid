@@ -115,7 +115,11 @@ interface Playback {
   expanded: boolean;
   queueVisible: boolean;
   matchOpen: boolean;
-  play(track: MediaItem, queue?: MediaItem[]): void;
+  play(
+    track: MediaItem,
+    queue?: MediaItem[],
+    options?: { restart?: boolean },
+  ): void;
   setQueueIds(ids: string[]): void;
   restore(session: MusicSession, tracks: MediaItem[]): void;
   reorderQueue(from: number, to: number): void;
@@ -141,7 +145,7 @@ export const usePlayback = create<Playback>((set, get) => ({
   expanded: false,
   queueVisible: false,
   matchOpen: false,
-  play: (track, queue) => {
+  play: (track, queue, options) => {
     if (!isSupportedMusicItem(track)) {
       useApp.getState().notify("该音乐来源已停用");
       return;
@@ -153,11 +157,30 @@ export const usePlayback = create<Playback>((set, get) => ({
     ++playbackGeneration;
     const previous = get();
     const same = previous.track?.id === track.id;
+    const restart = Boolean(options?.restart);
     const eligible = queue?.filter((m) => m.type === "music" && !m.kind);
     const supported = eligible?.filter(isSupportedMusicItem);
     if (supported && supported.length !== eligible!.length)
       useApp.getState().notify("已跳过停用来源的队列条目");
     if (!same) window.dispatchEvent(new Event("music-stop-and-clear"));
+    if (same && !restart) {
+      set({
+        track,
+        origin: browseOrigin
+          ? { trackId: track.id, scope: structuredClone(browseOrigin) }
+          : previous.origin,
+        queue: supported ?? previous.queue,
+        queueIds:
+          supported?.map((m) => m.id) ??
+          (previous.queueIds.includes(track.id)
+            ? previous.queueIds
+            : [track.id]),
+        playing: true,
+        duration: previous.duration || track.duration || 0,
+      });
+      persistMusicSession();
+      return;
+    }
     set({
       track,
       origin: browseOrigin
@@ -283,7 +306,7 @@ export const usePlayback = create<Playback>((set, get) => ({
     const [song] = loaded ? [loaded] : await musicItems([nextId]);
     if (song && generation === playbackGeneration) {
       const origin = get().origin;
-      get().play(song);
+      get().play(song, undefined, { restart: song.id === track?.id });
       if (origin) {
         set({ origin: { ...origin, trackId: song.id } });
         persistMusicSession();

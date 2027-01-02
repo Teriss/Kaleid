@@ -149,6 +149,7 @@ export default function StandardGrid({
       ? Math.max(0, 150 + top - (height - rowHeight) / 2)
       : (memory.scrollTop ?? top);
     ref.current.scrollTop = target;
+    frozen.current = ref.current.scrollTop;
     corrected.current = ref.current.scrollTop;
     setScroll(ref.current.scrollTop);
     restored.current = true;

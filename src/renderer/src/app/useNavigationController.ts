@@ -212,6 +212,24 @@ export function useNavigationController(
     [key],
   );
 
+  const revealFocus = useCallback(
+    (patch: Partial<BrowseMemory>) => {
+      if (scopeKey(scopeRef.current) !== key) return;
+      const nextPatch: Partial<BrowseMemory> = {
+        ...patch,
+        revealFocus: true,
+        focusRequest: Math.max(
+          Date.now(),
+          (memoryRef.current.focusRequest ?? 0) + 1,
+        ),
+      };
+      memoryRef.current = { ...memoryRef.current, ...nextPatch };
+      saveMemory(scope, nextPatch);
+      setMemory(memoryRef.current);
+    },
+    [key],
+  );
+
   function snapshot(): NavigationSnapshot {
     window.dispatchEvent(new Event("wall:flush"));
     const viewer = bridgeRef.current.viewer;
@@ -841,6 +859,7 @@ export function useNavigationController(
     presentationSnapshot,
     musicDestination,
     remember,
+    revealFocus,
     navigate,
     restoreEntry,
     toggleSpecial,

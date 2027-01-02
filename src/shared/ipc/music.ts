@@ -107,6 +107,7 @@ export const MUSIC_IPC_CONTRACTS = {
     nonEmptyStringSchema,
     musicHttpInitSchema,
   ]),
+  authSessions: noArgsSchema,
   request: z.tuple([
     musicProviderSchema,
     nonEmptyStringSchema,

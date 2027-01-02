@@ -183,20 +183,23 @@ export function useMediaActions(
       nav.musicDestination.current = { open: true, id: item.id };
       if (viewer?.item.type === "video") setViewer(null);
       const playback = usePlayback.getState();
-      if (playback.track?.id !== item.id) playback.play(item, origin.items);
+      const sameTrack = playback.track?.id === item.id;
+      if (!sameTrack) playback.play(item, origin.items);
       usePlayback.setState({ expanded: true, queueVisible: false });
-      void (
-        origin.queueIds
-          ? Promise.resolve(origin.queueIds)
-          : origin.scope.view === "music"
-            ? stableQueue(origin.scope, origin.query.search ?? "")
-            : window.media.musicQueueIds(origin.query)
-      )
-        .then((ids) => {
-          if (usePlayback.getState().track?.id === item.id)
-            usePlayback.getState().setQueueIds(ids);
-        })
-        .catch(report);
+      if (!sameTrack || playback.queueIds.length <= 1) {
+        void (
+          origin.queueIds
+            ? Promise.resolve(origin.queueIds)
+            : origin.scope.view === "music"
+              ? stableQueue(origin.scope, origin.query.search ?? "")
+              : window.media.musicQueueIds(origin.query)
+        )
+          .then((ids) => {
+            if (usePlayback.getState().track?.id === item.id)
+              usePlayback.getState().setQueueIds(ids);
+          })
+          .catch(report);
+      }
       return;
     }
     nav.setOverlay(null);
