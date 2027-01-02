@@ -2,6 +2,9 @@ import { BrowserWindow, screen } from "electron";
 import { IPC_CHANNELS, videoOverlayArgsSchema } from "../shared/ipc";
 import type { VideoOverlayState } from "../shared/video";
 import { mainWindowSenderVerifier, registerIpcRouter } from "./ipcRouter";
+import { win32WindowHelper } from "./win32WindowHelper";
+
+const OVERLAY_WATCH_ID = "video-overlay";
 
 /** A layered window can blend over mpv's child HWND; DOM z-index cannot. */
 export function installVideoOverlay(getWindow: () => BrowserWindow | null) {
@@ -20,6 +23,32 @@ export function installVideoOverlay(getWindow: () => BrowserWindow | null) {
     if (active === edgeActive) return;
     edgeActive = active;
     onEdgeActivity?.(active);
+  };
+  const applyHitTest = (ignore: boolean, active: boolean) => {
+    publishEdgeActivity(active);
+    if (ignore !== ignoring) {
+      ignoring = ignore;
+      if (overlay && !overlay.isDestroyed()) {
+        overlay.setIgnoreMouseEvents(ignore, { forward: true });
+      }
+    }
+  };
+  const syncNativeHitTest = () => {
+    if (!overlay || overlay.isDestroyed()) return false;
+    const parent = getWindow();
+    if (!parent || parent.isDestroyed()) return false;
+    return win32WindowHelper.watchOverlay(
+      OVERLAY_WATCH_ID,
+      {
+        overlay,
+        parent,
+        visible: state.visible,
+        suspended,
+        edgeSize: 24,
+        regions: state.regions,
+      },
+      ({ ignore, edgeActive: active }) => applyHitTest(ignore, active),
+    );
   };
   const sync = () => {
     const parent = getWindow();
@@ -41,11 +70,13 @@ export function installVideoOverlay(getWindow: () => BrowserWindow | null) {
     ) {
       if (!overlay.isVisible()) overlay.showInactive();
     } else if (overlay.isVisible()) overlay.hide();
+    syncNativeHitTest();
   };
   const pointer = () => {
     if (!overlay || overlay.isDestroyed()) return;
     const parent = getWindow();
     if (!parent || parent.isDestroyed()) return;
+    if (syncNativeHitTest()) return;
     const bounds = overlay.getBounds();
     const cursor = screen.getCursorScreenPoint();
     const x = cursor.x - bounds.x;
@@ -60,14 +91,13 @@ export function installVideoOverlay(getWindow: () => BrowserWindow | null) {
     const nearEdge =
       cursor.y < windowBounds.y + edgeSize ||
       cursor.y >= windowBounds.y + windowBounds.height - edgeSize;
-    publishEdgeActivity(
+    const active =
       state.visible &&
-        !suspended &&
-        parent.isVisible() &&
-        !parent.isMinimized() &&
-        inWindow &&
-        nearEdge,
-    );
+      !suspended &&
+      parent.isVisible() &&
+      !parent.isMinimized() &&
+      inWindow &&
+      nearEdge;
     const ignore =
       !state.visible ||
       suspended ||
@@ -78,10 +108,7 @@ export function installVideoOverlay(getWindow: () => BrowserWindow | null) {
           x < region.x + region.width &&
           y < region.y + region.height,
       );
-    if (ignore !== ignoring) {
-      ignoring = ignore;
-      overlay.setIgnoreMouseEvents(ignore, { forward: true });
-    }
+    applyHitTest(ignore, active);
   };
   registerIpcRouter({
     verifySender: mainWindowSenderVerifier(getMainWindow, "无权访问视频控制层"),
@@ -134,10 +161,13 @@ export function installVideoOverlay(getWindow: () => BrowserWindow | null) {
       child.setMenu(null);
       child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       child.webContents.on("will-navigate", (event) => event.preventDefault());
-      pointerTimer = setInterval(pointer, 16);
+      if (!win32WindowHelper.isAvailable()) {
+        pointerTimer = setInterval(pointer, 16);
+      }
       child.on("closed", () => {
         clearInterval(pointerTimer);
         pointerTimer = undefined;
+        win32WindowHelper.unwatch(OVERLAY_WATCH_ID);
         if (overlay === child) overlay = undefined;
       });
       sync();

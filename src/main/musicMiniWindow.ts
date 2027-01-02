@@ -8,6 +8,9 @@ import {
 } from "../shared/ipc";
 import type { MusicWindowState } from "../shared/music";
 import { registerIpcEvent, registerIpcRouter } from "./ipcRouter";
+import { win32WindowHelper } from "./win32WindowHelper";
+
+const MINI_WATCH_ID = "music-mini";
 
 interface MiniWindowHost {
   getMain(): BrowserWindow | null;
@@ -32,6 +35,7 @@ export function installMusicMiniWindow(host: MiniWindowHost) {
   let opening: Promise<void> | undefined;
   let ready: (() => void) | undefined;
   let interacting = false;
+  let syncNativeMiniWatch: (() => void) | undefined;
   const isSender = (contents: Electron.WebContents) =>
     !!window && !window.isDestroyed() && window.webContents === contents;
   const trusted = (
@@ -84,6 +88,7 @@ export function installMusicMiniWindow(host: MiniWindowHost) {
     verifySender: trusted,
     handler: ([active]) => {
       interacting = active === true;
+      syncNativeMiniWatch?.();
     },
   });
 
@@ -165,8 +170,32 @@ export function installMusicMiniWindow(host: MiniWindowHost) {
       clearTimeout(saveTimer);
       saveTimer = setTimeout(persist, 250);
     };
+    const applyMiniHit = (inside: boolean, ignore: boolean) => {
+      if (win.isDestroyed()) return;
+      if (inside !== pointerInside) {
+        pointerInside = inside;
+        win.webContents.send("music:window-pointer", inside);
+      }
+      if (ignore !== ignored) {
+        ignored = ignore;
+        win.setIgnoreMouseEvents(ignore, { forward: true });
+      }
+    };
+    const updateNativeWatch = () => {
+      if (win.isDestroyed()) return false;
+      return win32WindowHelper.watchMiniWindow(
+        MINI_WATCH_ID,
+        win,
+        interacting,
+        ({ inside, ignore }) => applyMiniHit(inside, ignore),
+      );
+    };
+    syncNativeMiniWatch = () => {
+      void updateNativeWatch();
+    };
     const pollPointer = () => {
       if (win.isDestroyed()) return;
+      if (updateNativeWatch()) return;
       const bounds = win.getBounds();
       const point = screen.getCursorScreenPoint();
       const x = point.x - bounds.x,
@@ -178,10 +207,6 @@ export function installMusicMiniWindow(host: MiniWindowHost) {
         y >= 0 &&
         x < bounds.width &&
         y < bounds.height;
-      if (inside !== pointerInside) {
-        pointerInside = inside;
-        win.webContents.send("music:window-pointer", inside);
-      }
       const scale = Math.min(bounds.width / 602, bounds.height / 184);
       const left = (bounds.width - 602 * scale) / 2;
       const top = (bounds.height - 184 * scale) / 2;
@@ -195,13 +220,16 @@ export function installMusicMiniWindow(host: MiniWindowHost) {
         y < top + 4 * scale ||
         y > top + 180 * scale;
       const ignore = inside && !edge && !interacting && empty;
-      if (ignore !== ignored) {
-        ignored = ignore;
-        win.setIgnoreMouseEvents(ignore, { forward: true });
-      }
+      applyMiniHit(inside, ignore);
     };
-    win.on("resize", scheduleSave);
-    win.on("move", scheduleSave);
+    win.on("resize", () => {
+      scheduleSave();
+      syncNativeMiniWatch?.();
+    });
+    win.on("move", () => {
+      scheduleSave();
+      syncNativeMiniWatch?.();
+    });
     win.on("close", persist);
     win.on("restore", () => {
       win.webContents.send("music:state", host.snapshot());
@@ -209,6 +237,7 @@ export function installMusicMiniWindow(host: MiniWindowHost) {
     });
     win.on("blur", () => {
       interacting = false;
+      syncNativeMiniWatch?.();
     });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     let rejectReady!: (error: Error) => void;
@@ -228,11 +257,13 @@ export function installMusicMiniWindow(host: MiniWindowHost) {
       clearTimeout(timeout);
       clearTimeout(saveTimer);
       clearInterval(pointerTimer);
+      win32WindowHelper.unwatch(MINI_WATCH_ID);
       rejectReady(new Error("遥控窗口已关闭"));
       if (window === win) {
         window = null;
         ready = undefined;
         interacting = false;
+        syncNativeMiniWatch = undefined;
       }
     });
     const base = process.env.ELECTRON_RENDERER_URL || "app://local/";
@@ -253,7 +284,9 @@ export function installMusicMiniWindow(host: MiniWindowHost) {
         win.setAlwaysOnTop(host.read("mini:alwaysOnTop") !== false);
         win.focus();
         pollPointer();
-        pointerTimer = setInterval(pollPointer, 80);
+        if (!win32WindowHelper.isAvailable()) {
+          pointerTimer = setInterval(pollPointer, 80);
+        }
       })
       .catch((error) => {
         if (!win.isDestroyed()) win.destroy();

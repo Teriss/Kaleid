@@ -9,13 +9,44 @@ pub const SWP_NOACTIVATE_FLAG: u32 = 0x0010;
 pub const REDRAW_FLAGS: u32 = 0x0001 | 0x0080 | 0x0100; // RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW
 pub const LIVENESS_INTERVAL_MS: u32 = 1000;
 
+pub const HTTRANSPARENT_VAL: isize = -1;
+pub const HTCLIENT_VAL: isize = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LaunchArgs {
-    pub parent_hwnd: isize,
-    pub parent_pid: u32,
+pub enum LaunchMode {
+    VideoHost { parent_hwnd: isize, parent_pid: u32 },
+    WindowHelper { parent_pid: u32 },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlayHitConfig {
+    pub visible: bool,
+    pub suspended: bool,
+    pub edge_size: f64,
+    pub regions: Vec<HitRect>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayHitOutcome {
+    pub ignore: bool,
+    pub edge_active: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MiniWindowHitOutcome {
+    pub inside: bool,
+    pub ignore: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum HostCommand {
     Reparent {
         parent_hwnd: isize,
@@ -29,6 +60,36 @@ pub enum HostCommand {
         visible: bool,
         rect_id: Option<String>,
     },
+    SetHostHitTest {
+        passthrough: bool,
+        regions: Vec<HitRect>,
+    },
+    WatchOverlay {
+        id: String,
+        overlay_hwnd: isize,
+        parent_hwnd: isize,
+        visible: bool,
+        suspended: bool,
+        edge_size: f64,
+        regions: Vec<HitRect>,
+    },
+    WatchMiniWindow {
+        id: String,
+        hwnd: isize,
+        interacting: bool,
+    },
+    Unwatch {
+        id: String,
+    },
+    SetWindowBounds {
+        hwnd: isize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        physical: bool,
+        req_id: Option<String>,
+    },
     Exit,
 }
 
@@ -38,6 +99,10 @@ pub enum HostEvent {
     Ready {
         hwnd: i64,
     },
+    HelperReady {
+        ready: bool,
+        mode: &'static str,
+    },
     Moved {
         moved: Option<String>,
         ok: bool,
@@ -45,6 +110,28 @@ pub enum HostEvent {
     Resized {
         resized: String,
         ok: bool,
+    },
+    OverlayHitTest {
+        #[serde(rename = "hitTest")]
+        hit_test: String,
+        ignore: bool,
+        #[serde(rename = "edgeActive")]
+        edge_active: bool,
+    },
+    MiniWindowHitTest {
+        #[serde(rename = "hitTest")]
+        hit_test: String,
+        inside: bool,
+        ignore: bool,
+    },
+    BoundsSet {
+        #[serde(rename = "boundsSet")]
+        bounds_set: String,
+        ok: bool,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
     },
 }
 
@@ -55,23 +142,50 @@ pub fn parse_hwnd_str(raw: &str) -> Option<isize> {
     raw.parse::<u64>().ok().map(|unsigned| unsigned as isize)
 }
 
-pub fn parse_cli_args<I, S>(args: I) -> Option<LaunchArgs>
+fn parse_hwnd_value(value: &Value) -> Result<isize, String> {
+    match value {
+        Value::String(text) => {
+            parse_hwnd_str(text).ok_or_else(|| format!("invalid handle string: {text}"))
+        }
+        Value::Number(num) => {
+            if let Some(signed) = num.as_i64() {
+                Ok(signed as isize)
+            } else if let Some(unsigned) = num.as_u64() {
+                Ok(unsigned as isize)
+            } else {
+                Err("invalid numeric handle".to_string())
+            }
+        }
+        _ => Err("handle must be a string or integer".to_string()),
+    }
+}
+
+pub fn parse_cli_args<I, S>(args: I) -> Option<LaunchMode>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
     let mut iter = args.into_iter();
-    let parent_raw = iter.next()?;
-    let pid_raw = iter.next()?;
+    let first = iter.next()?;
+    let second = iter.next()?;
     if iter.next().is_some() {
         return None;
     }
-    let parent_hwnd = parse_hwnd_str(parent_raw.as_ref())?;
-    let parent_pid = pid_raw.as_ref().parse::<i32>().ok()?;
+    if first.as_ref() == "--helper" {
+        let parent_pid = second.as_ref().parse::<i32>().ok()?;
+        if parent_pid < 0 {
+            return None;
+        }
+        return Some(LaunchMode::WindowHelper {
+            parent_pid: parent_pid as u32,
+        });
+    }
+    let parent_hwnd = parse_hwnd_str(first.as_ref())?;
+    let parent_pid = second.as_ref().parse::<i32>().ok()?;
     if parent_pid < 0 {
         return None;
     }
-    Some(LaunchArgs {
+    Some(LaunchMode::VideoHost {
         parent_hwnd,
         parent_pid: parent_pid as u32,
     })
@@ -82,27 +196,168 @@ fn parse_i32_field(root: &serde_json::Map<String, Value>, key: &str) -> Option<i
     i32::try_from(value).ok()
 }
 
+fn parse_regions(value: Option<&Value>) -> Result<Vec<HitRect>, String> {
+    let Some(val) = value else {
+        return Ok(Vec::new());
+    };
+    let arr = val
+        .as_array()
+        .ok_or_else(|| "regions must be an array".to_string())?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let obj = item
+            .as_object()
+            .ok_or_else(|| "region item must be an object".to_string())?;
+        let x = obj
+            .get("x")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| "invalid region x".to_string())?;
+        let y = obj
+            .get("y")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| "invalid region y".to_string())?;
+        let width = obj
+            .get("width")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| "invalid region width".to_string())?;
+        let height = obj
+            .get("height")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| "invalid region height".to_string())?;
+        if x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite() {
+            out.push(HitRect {
+                x,
+                y,
+                width,
+                height,
+            });
+        }
+    }
+    Ok(out)
+}
+
 pub fn parse_command(line: &str) -> Result<HostCommand, String> {
     let value: Value = serde_json::from_str(line).map_err(|err| format!("invalid json: {err}"))?;
     let root = value
         .as_object()
         .ok_or_else(|| "command must be a JSON object".to_string())?;
 
-    if let Some(new_parent) = root.get("parent") {
-        let parent_hwnd = match new_parent {
-            Value::String(text) => parse_hwnd_str(text)
-                .ok_or_else(|| format!("invalid parent handle string: {text}"))?,
-            Value::Number(num) => {
-                if let Some(signed) = num.as_i64() {
-                    signed as isize
-                } else if let Some(unsigned) = num.as_u64() {
-                    unsigned as isize
-                } else {
-                    return Err("invalid numeric parent handle".to_string());
-                }
+    if let Some(op) = root.get("op").and_then(Value::as_str) {
+        return match op {
+            "setHostHitTest" => {
+                let passthrough = root
+                    .get("passthrough")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let regions = parse_regions(root.get("regions"))?;
+                Ok(HostCommand::SetHostHitTest {
+                    passthrough,
+                    regions,
+                })
             }
-            _ => return Err("parent must be a string or integer".to_string()),
+            "watchOverlay" => {
+                let id = root
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "missing id".to_string())?
+                    .to_string();
+                let overlay_hwnd = root
+                    .get("overlayHwnd")
+                    .ok_or_else(|| "missing overlayHwnd".to_string())
+                    .and_then(parse_hwnd_value)?;
+                let parent_hwnd = root
+                    .get("parentHwnd")
+                    .ok_or_else(|| "missing parentHwnd".to_string())
+                    .and_then(parse_hwnd_value)?;
+                let visible = root
+                    .get("visible")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let suspended = root
+                    .get("suspended")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let edge_size = root
+                    .get("edgeSize")
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or(24.0);
+                let regions = parse_regions(root.get("regions"))?;
+                Ok(HostCommand::WatchOverlay {
+                    id,
+                    overlay_hwnd,
+                    parent_hwnd,
+                    visible,
+                    suspended,
+                    edge_size,
+                    regions,
+                })
+            }
+            "watchMiniWindow" => {
+                let id = root
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "missing id".to_string())?
+                    .to_string();
+                let hwnd = root
+                    .get("hwnd")
+                    .ok_or_else(|| "missing hwnd".to_string())
+                    .and_then(parse_hwnd_value)?;
+                let interacting = root
+                    .get("interacting")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                Ok(HostCommand::WatchMiniWindow {
+                    id,
+                    hwnd,
+                    interacting,
+                })
+            }
+            "unwatch" => {
+                let id = root
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "missing id".to_string())?
+                    .to_string();
+                Ok(HostCommand::Unwatch { id })
+            }
+            "setWindowBounds" => {
+                let hwnd = root
+                    .get("hwnd")
+                    .ok_or_else(|| "missing hwnd".to_string())
+                    .and_then(parse_hwnd_value)?;
+                let x = parse_i32_field(root, "x").ok_or_else(|| "invalid x".to_string())?;
+                let y = parse_i32_field(root, "y").ok_or_else(|| "invalid y".to_string())?;
+                let width =
+                    parse_i32_field(root, "width").ok_or_else(|| "invalid width".to_string())?;
+                let height =
+                    parse_i32_field(root, "height").ok_or_else(|| "invalid height".to_string())?;
+                let physical = root
+                    .get("physical")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let req_id = match root.get("reqId") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    Some(_) => return Err("reqId must be a string or null".to_string()),
+                };
+                Ok(HostCommand::SetWindowBounds {
+                    hwnd,
+                    x,
+                    y,
+                    width,
+                    height,
+                    physical,
+                    req_id,
+                })
+            }
+            "exit" => Ok(HostCommand::Exit),
+            other => Err(format!("unknown op: {other}")),
         };
+    }
+
+    if let Some(new_parent) = root.get("parent") {
+        let parent_hwnd = parse_hwnd_value(new_parent)?;
 
         let move_id_val = root
             .get("moveId")
@@ -161,6 +416,94 @@ pub fn is_valid_surface_rect(is_window: bool, width: i32, height: i32) -> bool {
     is_window && width > 0 && height > 0
 }
 
+pub fn point_in_rect(x: f64, y: f64, r: &HitRect) -> bool {
+    x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
+}
+
+/// Pure hit-test computation for `videoOverlay.ts` (in DIP coordinates relative to each window).
+pub fn evaluate_overlay_hit_test(
+    overlay_local_x: f64,
+    overlay_local_y: f64,
+    parent_local_x: f64,
+    parent_local_y: f64,
+    parent_width: f64,
+    parent_height: f64,
+    parent_visible: bool,
+    parent_minimized: bool,
+    config: &OverlayHitConfig,
+) -> OverlayHitOutcome {
+    let in_window = parent_local_x >= 0.0
+        && parent_local_x < parent_width
+        && parent_local_y >= 0.0
+        && parent_local_y < parent_height;
+    let near_edge = parent_local_y < config.edge_size
+        || parent_local_y >= parent_height - config.edge_size;
+    let edge_active = config.visible
+        && !config.suspended
+        && parent_visible
+        && !parent_minimized
+        && in_window
+        && near_edge;
+
+    let hit_region = config
+        .regions
+        .iter()
+        .any(|r| point_in_rect(overlay_local_x, overlay_local_y, r));
+    let ignore = !config.visible || config.suspended || !hit_region;
+
+    OverlayHitOutcome {
+        ignore,
+        edge_active,
+    }
+}
+
+/// Pure hit-test computation for `musicMiniWindow.ts` (in DIP coordinates relative to window).
+pub fn evaluate_mini_window_hit_test(
+    local_x: f64,
+    local_y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+    minimized: bool,
+    interacting: bool,
+) -> MiniWindowHitOutcome {
+    let inside = visible
+        && !minimized
+        && local_x >= 0.0
+        && local_y >= 0.0
+        && local_x < width
+        && local_y < height;
+
+    let scale = (width / 602.0).min(height / 184.0);
+    let left = (width - 602.0 * scale) / 2.0;
+    let top = (height - 184.0 * scale) / 2.0;
+    let edge = local_x < 8.0 || local_y < 8.0 || local_x >= width - 8.0 || local_y >= height - 8.0;
+    let empty = local_x < left + 178.0 * scale
+        || local_x > left + 598.0 * scale
+        || local_y < top + 4.0 * scale
+        || local_y > top + 180.0 * scale;
+    let ignore = inside && !edge && !interacting && empty;
+
+    MiniWindowHitOutcome { inside, ignore }
+}
+
+/// Pure `WM_NCHITTEST` decision for the native child `host_hwnd`.
+pub fn evaluate_host_nchittest(
+    local_x: f64,
+    local_y: f64,
+    passthrough: bool,
+    regions: &[HitRect],
+) -> isize {
+    if !passthrough {
+        return HTCLIENT_VAL;
+    }
+    if regions.iter().any(|r| point_in_rect(local_x, local_y, r)) {
+        HTCLIENT_VAL
+    } else {
+        HTTRANSPARENT_VAL
+    }
+}
+
 pub fn format_event(event: &HostEvent) -> String {
     serde_json::to_string(event).expect("HostEvent serialization cannot fail")
 }
@@ -173,10 +516,14 @@ mod tests {
     fn parses_valid_cli_args() {
         assert_eq!(
             parse_cli_args(["12345678", "4242"]),
-            Some(LaunchArgs {
+            Some(LaunchMode::VideoHost {
                 parent_hwnd: 12_345_678,
                 parent_pid: 4242,
             })
+        );
+        assert_eq!(
+            parse_cli_args(["--helper", "4242"]),
+            Some(LaunchMode::WindowHelper { parent_pid: 4242 })
         );
     }
 
@@ -188,6 +535,7 @@ mod tests {
         assert_eq!(parse_cli_args(["not-a-handle", "456"]), None);
         assert_eq!(parse_cli_args(["123", "not-a-pid"]), None);
         assert_eq!(parse_cli_args(["123", "-5"]), None);
+        assert_eq!(parse_cli_args(["--helper", "-1"]), None);
     }
 
     #[test]
@@ -264,6 +612,145 @@ mod tests {
     }
 
     #[test]
+    fn parses_new_win32_helper_commands() {
+        let overlay = parse_command(
+            r#"{"op":"watchOverlay","id":"ov1","overlayHwnd":"100","parentHwnd":200,"visible":true,"suspended":false,"edgeSize":24,"regions":[{"x":0,"y":0,"width":1280,"height":40}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            overlay,
+            HostCommand::WatchOverlay {
+                id: "ov1".to_string(),
+                overlay_hwnd: 100,
+                parent_hwnd: 200,
+                visible: true,
+                suspended: false,
+                edge_size: 24.0,
+                regions: vec![HitRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1280.0,
+                    height: 40.0,
+                }],
+            }
+        );
+
+        let mini = parse_command(
+            r#"{"op":"watchMiniWindow","id":"mini1","hwnd":"300","interacting":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            mini,
+            HostCommand::WatchMiniWindow {
+                id: "mini1".to_string(),
+                hwnd: 300,
+                interacting: true,
+            }
+        );
+
+        let bounds = parse_command(
+            r#"{"op":"setWindowBounds","hwnd":"400","x":50,"y":60,"width":480,"height":310,"physical":true,"reqId":"b1"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            bounds,
+            HostCommand::SetWindowBounds {
+                hwnd: 400,
+                x: 50,
+                y: 60,
+                width: 480,
+                height: 310,
+                physical: true,
+                req_id: Some("b1".to_string()),
+            }
+        );
+
+        let ht = parse_command(
+            r#"{"op":"setHostHitTest","passthrough":true,"regions":[{"x":10,"y":10,"width":50,"height":20}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            ht,
+            HostCommand::SetHostHitTest {
+                passthrough: true,
+                regions: vec![HitRect {
+                    x: 10.0,
+                    y: 10.0,
+                    width: 50.0,
+                    height: 20.0,
+                }],
+            }
+        );
+
+        assert_eq!(
+            parse_command(r#"{"op":"unwatch","id":"mini1"}"#).unwrap(),
+            HostCommand::Unwatch {
+                id: "mini1".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn evaluates_overlay_and_mini_window_and_host_nchittest() {
+        let cfg = OverlayHitConfig {
+            visible: true,
+            suspended: false,
+            edge_size: 24.0,
+            regions: vec![HitRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1280.0,
+                height: 44.0,
+            }],
+        };
+        // Top titlebar hit + near top edge
+        let top = evaluate_overlay_hit_test(400.0, 10.0, 400.0, 10.0, 1280.0, 720.0, true, false, &cfg);
+        assert_eq!(top, OverlayHitOutcome { ignore: false, edge_active: true });
+
+        // Middle of video: ignore mouse events & not near edge
+        let mid = evaluate_overlay_hit_test(400.0, 300.0, 400.0, 300.0, 1280.0, 720.0, true, false, &cfg);
+        assert_eq!(mid, OverlayHitOutcome { ignore: true, edge_active: false });
+
+        // Bottom edge outside regions: ignore mouse events, but edge_active is true
+        let bottom = evaluate_overlay_hit_test(400.0, 710.0, 400.0, 710.0, 1280.0, 720.0, true, false, &cfg);
+        assert_eq!(bottom, OverlayHitOutcome { ignore: true, edge_active: true });
+
+        // Music mini window: transparent sleeve area (x=50, y=80) -> inside=true, ignore=true
+        let sleeve = evaluate_mini_window_hit_test(50.0, 80.0, 602.0, 184.0, true, false, false);
+        assert_eq!(sleeve, MiniWindowHitOutcome { inside: true, ignore: true });
+
+        // Music mini window: 8px resize border (x=4, y=80) -> inside=true, ignore=false
+        let border = evaluate_mini_window_hit_test(4.0, 80.0, 602.0, 184.0, true, false, false);
+        assert_eq!(border, MiniWindowHitOutcome { inside: true, ignore: false });
+
+        // Music mini window: interactive card body (x=300, y=80) -> inside=true, ignore=false
+        let card = evaluate_mini_window_hit_test(300.0, 80.0, 602.0, 184.0, true, false, false);
+        assert_eq!(card, MiniWindowHitOutcome { inside: true, ignore: false });
+
+        // Music mini window: interacting override -> ignore=false even over sleeve
+        let dragging = evaluate_mini_window_hit_test(50.0, 80.0, 602.0, 184.0, true, false, true);
+        assert_eq!(dragging, MiniWindowHitOutcome { inside: true, ignore: false });
+
+        // Host WM_NCHITTEST
+        assert_eq!(evaluate_host_nchittest(50.0, 50.0, false, &[]), HTCLIENT_VAL);
+        assert_eq!(evaluate_host_nchittest(50.0, 50.0, true, &[]), HTTRANSPARENT_VAL);
+        assert_eq!(
+            evaluate_host_nchittest(
+                20.0,
+                15.0,
+                true,
+                &[HitRect {
+                    x: 10.0,
+                    y: 10.0,
+                    width: 50.0,
+                    height: 20.0,
+                }]
+            ),
+            HTCLIENT_VAL
+        );
+    }
+
+    #[test]
     fn rejects_malformed_commands() {
         assert!(parse_command("").is_err());
         assert!(parse_command("[]").is_err());
@@ -275,6 +762,7 @@ mod tests {
             r#"{"x":0,"y":0,"width":100,"height":100,"visible":true,"rectId":123}"#
         )
         .is_err());
+        assert!(parse_command(r#"{"op":"unknown"}"#).is_err());
     }
 
     #[test]
@@ -282,6 +770,13 @@ mod tests {
         assert_eq!(
             format_event(&HostEvent::Ready { hwnd: 987_654 }),
             r#"{"hwnd":987654}"#
+        );
+        assert_eq!(
+            format_event(&HostEvent::HelperReady {
+                ready: true,
+                mode: "helper",
+            }),
+            r#"{"ready":true,"mode":"helper"}"#
         );
         assert_eq!(
             format_event(&HostEvent::Moved {
@@ -296,6 +791,33 @@ mod tests {
                 ok: false,
             }),
             r#"{"resized":"rect-9","ok":false}"#
+        );
+        assert_eq!(
+            format_event(&HostEvent::OverlayHitTest {
+                hit_test: "video-overlay".to_string(),
+                ignore: true,
+                edge_active: false,
+            }),
+            r#"{"hitTest":"video-overlay","ignore":true,"edgeActive":false}"#
+        );
+        assert_eq!(
+            format_event(&HostEvent::MiniWindowHitTest {
+                hit_test: "music-mini".to_string(),
+                inside: true,
+                ignore: false,
+            }),
+            r#"{"hitTest":"music-mini","inside":true,"ignore":false}"#
+        );
+        assert_eq!(
+            format_event(&HostEvent::BoundsSet {
+                bounds_set: "b1".to_string(),
+                ok: true,
+                x: 10,
+                y: 20,
+                width: 480,
+                height: 310,
+            }),
+            r#"{"boundsSet":"b1","ok":true,"x":10,"y":20,"width":480,"height":310}"#
         );
     }
 

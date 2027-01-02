@@ -1,6 +1,7 @@
 import { app, BrowserWindow, screen } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { win32WindowHelper } from "../win32WindowHelper";
 import type { Playback, VideoOverlayBridge } from "./types";
 
 export interface FloatingWindowController {
@@ -44,22 +45,32 @@ export function createFloatingWindowController(deps: {
     path.join(app.getPath("userData"), "video-window.json");
 
   function setFloatingBounds(bounds: Electron.Rectangle) {
-    if (!floating) return;
-    let requested = { ...bounds };
-    // DIP rectangles can round outwards at fractional Windows scaling.
-    // Compensate measured size so restoring an already rounded rectangle
-    // cannot accumulate another pixel on each window migration.
-    for (let i = 0; i < 3; i++) {
-      floating.setBounds(requested);
-      const actual = floating.getBounds();
-      if (actual.width === bounds.width && actual.height === bounds.height)
-        break;
-      requested = {
-        ...requested,
-        width: Math.max(320, requested.width + bounds.width - actual.width),
-        height: Math.max(180, requested.height + bounds.height - actual.height),
-      };
+    if (!floating || floating.isDestroyed()) return;
+    // Apply exact PerMonitorV2 physical pixel bounds via Win32 SetWindowPos so
+    // fractional Windows scaling never accumulates +1px DIP rounding drift
+    // (eliminating the legacy 3x setBounds compensation loop).
+    if (win32WindowHelper.setWindowBounds(floating, bounds, true)) {
+      return;
     }
+    floating.setBounds(bounds);
+  }
+
+  async function setFloatingBoundsAsync(bounds: Electron.Rectangle) {
+    if (!floating || floating.isDestroyed()) return;
+    if (win32WindowHelper.isAvailable()) {
+      try {
+        const res = await win32WindowHelper.setWindowBoundsAsync(
+          floating,
+          bounds,
+          true,
+          500,
+        );
+        if (res.ok) return;
+      } catch {
+        // Fall through to single Electron setBounds.
+      }
+    }
+    floating.setBounds(bounds);
   }
 
   function saveWindow() {
@@ -153,7 +164,11 @@ export function createFloatingWindowController(deps: {
       },
     });
     floating.setMenu(null);
-    setFloatingBounds({ x, y, width, height });
+    await setFloatingBoundsAsync({ x, y, width, height });
+    if (p.closed || !isCurrent() || !floating || floating.isDestroyed()) {
+      closeFloating();
+      return undefined;
+    }
     floating.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     floating.webContents.on("will-navigate", (event) => event.preventDefault());
     const onWindowChange = () => {

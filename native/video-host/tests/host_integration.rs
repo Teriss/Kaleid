@@ -10,6 +10,9 @@ mod windows_e2e {
     use serde_json::Value;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetParent,
         IsWindow, IsWindowVisible, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
@@ -56,6 +59,7 @@ mod windows_e2e {
         fn start() -> Self {
             let (tx, rx) = mpsc::channel::<(isize, isize)>();
             let join = thread::spawn(move || unsafe {
+                SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 let hinstance = GetModuleHandleW(ptr::null());
                 let class_w = wide_null("KaleidTestParentClass");
                 let wc = WNDCLASSW {
@@ -337,5 +341,107 @@ mod windows_e2e {
         // VideoHost must exit cleanly instead of remaining alive as a zombie
         let status = host.wait_exit(Duration::from_secs(5));
         assert!(status.success(), "VideoHost exited with {status:?}");
+    }
+
+    #[test]
+    fn video_host_helper_mode_handles_hit_tests_and_bounds_sync() {
+        let parents = ParentWindowThread::start();
+        let exe = env!("CARGO_BIN_EXE_VideoHost");
+        let pid = std::process::id();
+
+        let mut child = Command::new(exe)
+            .arg("--helper")
+            .arg(pid.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn VideoHost.exe --helper");
+
+        let mut stdin = child.stdin.take().expect("stdin");
+        let stdout = child.stdout.take().expect("stdout");
+        let (line_tx, line_rx) = mpsc::channel::<String>();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            while let Ok(n) = reader.read_line(&mut line) {
+                if n == 0 {
+                    break;
+                }
+                if line_tx.send(line.trim().to_string()).is_err() {
+                    break;
+                }
+                line.clear();
+            }
+        });
+
+        let read_json = || -> Value {
+            let line = line_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("timed out waiting for helper stdout");
+            serde_json::from_str(&line).expect("valid JSON event")
+        };
+
+        // 1. Helper ready event
+        let ready = read_json();
+        assert_eq!(ready["ready"], true);
+        assert_eq!(ready["mode"], "helper");
+
+        // 2. Native PerMonitorV2 SetWindowBounds on parent_a (offscreen tool window)
+        writeln!(
+            stdin,
+            r#"{{"op":"setWindowBounds","hwnd":"{}","x":-31900,"y":-31900,"width":520,"height":310,"physical":true,"reqId":"bounds-1"}}"#,
+            parents.parent_a as i64
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+        let bounds_reply = read_json();
+        assert_eq!(bounds_reply["boundsSet"], "bounds-1");
+        assert_eq!(bounds_reply["ok"], true);
+        assert_eq!(bounds_reply["width"], 520);
+        assert_eq!(bounds_reply["height"], 310);
+
+        // 3. Watch overlay and verify immediate hit-test state emission
+        writeln!(
+            stdin,
+            r#"{{"op":"watchOverlay","id":"ov-test","overlayHwnd":"{}","parentHwnd":"{}","visible":true,"suspended":false,"edgeSize":24,"regions":[{{"x":0,"y":0,"width":520,"height":40}}]}}"#,
+            parents.parent_a as i64, parents.parent_b as i64
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+        let ov_event = read_json();
+        assert_eq!(ov_event["hitTest"], "ov-test");
+        assert!(ov_event["ignore"].is_boolean());
+        assert!(ov_event["edgeActive"].is_boolean());
+
+        // 4. Watch mini window and verify immediate hit-test state emission
+        writeln!(
+            stdin,
+            r#"{{"op":"watchMiniWindow","id":"mini-test","hwnd":"{}","interacting":false}}"#,
+            parents.parent_b as i64
+        )
+        .unwrap();
+        stdin.flush().unwrap();
+        let mini_event = read_json();
+        assert_eq!(mini_event["hitTest"], "mini-test");
+        assert!(mini_event["inside"].is_boolean());
+        assert!(mini_event["ignore"].is_boolean());
+
+        // 5. Unwatch and clean exit
+        writeln!(stdin, r#"{{"op":"unwatch","id":"ov-test"}}"#).unwrap();
+        writeln!(stdin, r#"{{"op":"unwatch","id":"mini-test"}}"#).unwrap();
+        writeln!(stdin, r#"{{"op":"exit"}}"#).unwrap();
+        stdin.flush().unwrap();
+        drop(stdin);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "helper exited with {status:?}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "helper did not exit cleanly");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }
