@@ -285,8 +285,7 @@ body {
 .viewer.video-player {
   color-scheme: inherit;
 }
-.viewer.video-underlay,
-.video-viewport {
+.viewer.video-underlay {
   background: #000;
 }
 .archive-shelf {

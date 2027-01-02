@@ -87,3 +87,19 @@ test("subtitle discovery matches Unicode names and language suffixes within auth
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+test("video overlay viewport stays transparent and is not painted opaque by theme.css", async () => {
+  const [themeCss, videoCss] = await Promise.all([
+    fs.readFile(path.resolve("src/renderer/src/theme.css"), "utf8"),
+    fs.readFile(path.resolve("src/renderer/src/video.css"), "utf8"),
+  ]);
+  assert.doesNotMatch(
+    themeCss,
+    /\.video-viewport\b/,
+    "theme.css must not style .video-viewport opaque above mpv's native surface",
+  );
+  assert.match(
+    videoCss,
+    /\.video-viewport[\s\S]*?background:\s*transparent\s*;/,
+    "video.css must keep .video-viewport transparent for the overlay window",
+  );
+});

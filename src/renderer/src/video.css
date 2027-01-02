@@ -251,7 +251,8 @@
 .video-player[data-fullscreen="true"] .video-header {
   top: 16px;
 }
-.video-viewport {
+.video-viewport,
+.viewer.video-overlay-player .video-viewport {
   background: transparent;
   position: absolute;
   inset: 0;
