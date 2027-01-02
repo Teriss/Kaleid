@@ -52,26 +52,27 @@ export class NovelDownloadManager {
   ) {}
 
   initializeOnStartup() {
-    for (const task of this.deps.store.all<SavedTask>("download"))
-      if (["queued", "downloading"].includes(task.state)) {
-        task.state = "paused";
-        task.retryAt = undefined;
-        this.deps.store.set("download", task.id, task);
-      }
+    for (const task of this.deps.store.listDownloadsByStates([
+      "queued",
+      "downloading",
+    ])) {
+      task.state = "paused";
+      task.retryAt = undefined;
+      this.deps.store.set("download", task.id, task);
+    }
     void this.migrateDownloadFiles().catch(() => {});
   }
 
   pauseSourceDownloads(id: NovelSourceId) {
-    for (const task of this.deps.store.all<SavedTask>("download"))
-      if (
-        task.sourceId === id &&
-        ["queued", "downloading"].includes(task.state)
-      ) {
-        this.jobs.get(task.id)?.abort();
-        task.state = "paused";
-        task.error = undefined;
-        this.deps.store.set("download", task.id, task);
-      }
+    for (const task of this.deps.store.listDownloadsByStates(
+      ["queued", "downloading"],
+      id,
+    )) {
+      this.jobs.get(task.id)?.abort();
+      task.state = "paused";
+      task.error = undefined;
+      this.deps.store.set("download", task.id, task);
+    }
   }
 
   private async readBundle(record: BundleRecord) {
@@ -298,9 +299,7 @@ export class NovelDownloadManager {
   }
 
   async retryFailed() {
-    const failed = this.deps.store
-      .all<SavedTask>("download")
-      .filter((task) => task.state === "failed");
+    const failed = this.deps.store.listDownloadsByStates(["failed"]);
     for (const task of failed) this.requeue(task);
     this.deps.onChanged({ download: true });
     this.pump();
@@ -358,9 +357,13 @@ export class NovelDownloadManager {
     clearTimeout(this.pumpTimer);
     this.pumpTimer = undefined;
     let nextWake = Infinity;
-    for (const task of this.deps.store.all<SavedTask>("download").reverse()) {
+    for (const task of this.deps.store.listDownloadsByStates(
+      ["queued"],
+      undefined,
+      true,
+    )) {
       if (this.jobs.size >= this.getDownloadConcurrency()) break;
-      if (task.state !== "queued" || this.jobs.has(task.id)) continue;
+      if (this.jobs.has(task.id)) continue;
       if (
         [...this.jobs.keys()].some(
           (id) =>

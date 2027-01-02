@@ -147,9 +147,8 @@ export class NovelHubController {
         refreshError = errorMessage(error);
       }
     }
-    const tasks = this.deps.store.all<SavedTask>("download");
-    const downloaded = new Set(
-      tasks.filter((task) => task.state === "completed").map((task) => task.id),
+    const downloaded = this.deps.store.listCompletedDownloadIdsForBook(
+      bookKey(ref),
     );
     return this.present({
       ...saved!,
@@ -174,52 +173,13 @@ export class NovelHubController {
       )
     )
       throw new Error("无效书架栏目");
-    const refs =
-      section === "downloads"
-        ? this.deps.store
-            .all<SavedTask>("download")
-            .filter((t) => t.state === "completed")
-        : this.deps.store.all<OnlineNovelRef>(section);
-    const seen = new Set<string>();
-    const novels = refs.flatMap((ref) => {
-      const key = bookKey(ref);
-      if (seen.has(key)) return [];
-      seen.add(key);
-      const novel =
-        this.deps.store.get<OnlineNovel>("summary", key) ||
-        this.deps.store.get<SavedNovel>("book", key);
-      return novel
-        ? [
-            this.present({
-              ...novel,
-              favorite: Boolean(this.deps.store.get("shelf", key)),
-            }),
-          ]
-        : [];
-    });
-    return section === "history"
-      ? novels.sort(
-          (a, b) =>
-            ((b as SavedNovel).openedAt || 0) -
-            ((a as SavedNovel).openedAt || 0),
-        )
-      : novels;
+    return this.deps.store
+      .listLibraryNovels(section)
+      .map((novel) => this.present(novel));
   }
 
   async removeHistory(ref?: OnlineNovelRef) {
-    const refs = ref
-      ? [validateNovelRef(ref)]
-      : this.deps.store.all<OnlineNovelRef>("history");
-    for (const item of refs) {
-      const key = bookKey(item);
-      this.deps.store.delete("history", key);
-      const saved = this.deps.store.get<SavedNovel>("book", key);
-      if (saved?.openedAt) {
-        delete saved.openedAt;
-        this.deps.store.set("book", key, saved);
-      }
-    }
-    if (!ref) this.deps.store.clear("history");
+    this.deps.store.clearHistory(ref ? validateNovelRef(ref) : undefined);
     this.deps.onChanged();
   }
 
@@ -278,9 +238,7 @@ export class NovelHubController {
   }
 
   private bookmarks(ref: OnlineNovelRef) {
-    return this.deps.store
-      .all<NovelBookmark>("bookmark")
-      .filter((b) => bookKey(b) === bookKey(ref));
+    return this.deps.store.listBookmarksForBook(bookKey(ref));
   }
 
   async reader(ref: OnlineNovelChapterRef): Promise<NovelReaderState> {
@@ -372,7 +330,7 @@ export class NovelHubController {
       )
         clean[field] = progress[field];
     clean.completed = Boolean(progress.completed);
-    this.deps.store.set("progress", chapterKey(ref), {
+    this.deps.store.setProgressForChapter(ref, {
       progress: clean,
       version,
     });
@@ -408,8 +366,7 @@ export class NovelHubController {
 
   async exportQuote(ref: OnlineNovelRef) {
     ref = validateNovelRef(ref);
-    for (const old of this.deps.store.all<NovelExportQuote>("quote"))
-      if (old.expiresAt < Date.now()) this.deps.store.delete("quote", old.id);
+    this.deps.store.deleteExpiredQuotes();
     const source = await this.deps.registry.scriptRuntime(ref.sourceId);
     if (!source.meta.capabilities.exportEpub)
       throw new Error("此源不支持原生 EPUB 导出");

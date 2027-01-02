@@ -28,6 +28,7 @@ import fs from "node:fs/promises";
 import { Readable } from "node:stream";
 import { byteRange, isWithin, normalized } from "./core";
 import { EXTENSIONS } from "./core";
+import { closeSharedUnifiedDatabase, getOrOpenUnifiedDatabase } from "./db";
 import { installMusic } from "./music";
 import { installOnlineComics } from "./onlineComics";
 import { installOnlineNovels } from "./onlineNovels";
@@ -467,14 +468,29 @@ void app
     process.env.MEDIA_BROWSER_COMIC_RUNTIME = app.isPackaged
       ? path.join(process.resourcesPath, "comic-runtime")
       : path.resolve(here, "../../artifacts/comic-runtime");
+    const unifiedDb = getOrOpenUnifiedDatabase(app.getPath("userData"));
     const musicService = installMusic(
       () => window,
       call,
       () => appTheme,
       networkProxy,
+      unifiedDb,
     );
-    const onlineComics = installOnlineComics(() => window, here, networkProxy);
-    const onlineNovels = installOnlineNovels(() => window, networkProxy);
+    const onlineComics = installOnlineComics(
+      () => window,
+      here,
+      networkProxy,
+      unifiedDb,
+    );
+    const onlineNovels = installOnlineNovels(
+      () => window,
+      networkProxy,
+      unifiedDb,
+    );
+    app.once("before-quit", () => {
+      onlineComics.close();
+      onlineNovels.close();
+    });
     const videoOverlay = installVideoOverlay(() => window);
     const videoService = installVideo(() => window, call, videoOverlay);
     service = utilityProcess.fork(path.join(here, "worker.js"), [], {
@@ -1054,4 +1070,7 @@ void app
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
-app.on("will-quit", () => service?.kill());
+app.on("will-quit", () => {
+  service?.kill();
+  closeSharedUnifiedDatabase();
+});

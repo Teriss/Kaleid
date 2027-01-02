@@ -530,6 +530,9 @@ export class ComicHubController {
   };
 
   private decorate(saved: SavedComic): OnlineComicDetails {
+    const completedDownloads = this.deps.store.listCompletedDownloadIdsForComic(
+      comicKey(saved.ref),
+    );
     return {
       ...saved.details,
       hasChapters:
@@ -541,18 +544,14 @@ export class ComicHubController {
       hasThumbnailLoader: saved.details.hasThumbnailLoader ?? false,
       favorite: saved.favorite,
       lastChapterId: saved.lastChapterId,
-      chapters: saved.details.chapters.map((c) => ({
-        ...c,
-        progress: this.deps.store.get(
-          "progress",
-          chapterKey({ ...saved.ref, chapterId: c.id }),
-        ),
-        downloaded:
-          this.deps.store.get<Download>(
-            "download",
-            chapterKey({ ...saved.ref, chapterId: c.id }),
-          )?.state === "completed",
-      })),
+      chapters: saved.details.chapters.map((c) => {
+        const key = chapterKey({ ...saved.ref, chapterId: c.id });
+        return {
+          ...c,
+          progress: this.deps.store.get("progress", key),
+          downloaded: completedDownloads.has(key),
+        };
+      }),
     };
   }
 
@@ -564,46 +563,20 @@ export class ComicHubController {
     this.deps.onChanged();
   };
 
-  library = async (section: "shelf" | "history" | "downloads") => {
-    const downloaded =
-      section === "downloads"
-        ? new Set(
-            this.deps.store
-              .all<Download>("download")
-              .filter((download) => download.state === "completed")
-              .map(comicKey),
-          )
-        : undefined;
-    return this.deps.store
-      .all<SavedComic>("comic")
-      .filter((comic) =>
-        section === "shelf"
-          ? comic.favorite
-          : section === "history"
-            ? comic.opened
-            : downloaded!.has(comicKey(comic.ref)),
-      )
-      .sort((a, b) => (b.opened || 0) - (a.opened || 0))
+  library = async (section: "shelf" | "history" | "downloads") =>
+    this.deps.store
+      .listLibraryComics(section)
       .map((comic) => comic.details);
-  };
 
   removeHistory = async (ref?: OnlineComicRef) => {
-    for (const record of this.deps.store.all<SavedComic>("comic")) {
-      if (!record.opened) continue;
-      if (ref && comicKey(record.ref) !== comicKey(ref)) continue;
-      delete record.opened;
-      this.deps.store.set("comic", comicKey(record.ref), record);
-    }
+    this.deps.store.clearHistory(ref);
     this.deps.onChanged();
   };
 
   hubList = async (list: ComicHubList): Promise<ComicHubRef[]> => {
     if (!["readLater", "following"].includes(list))
       throw new Error("未知漫画清单");
-    return this.deps.store
-      .all<HubRecord>(`hub:${list}`)
-      .sort((a, b) => b.addedAt - a.addedAt)
-      .map((record) => record.ref);
+    return this.deps.store.listHubItems(list);
   };
 
   hubSet = async (list: ComicHubList, ref: ComicHubRef, value: boolean) => {
@@ -648,12 +621,11 @@ export class ComicHubController {
 
   following = async (): Promise<ComicFollowState[]> =>
     this.deps.store
-      .all<FollowRecord>("follow")
-      .map(({ baselineChapterIds: _baseline, ...state }) => state)
-      .sort((a, b) => b.addedAt - a.addedAt);
+      .listFollows()
+      .map(({ baselineChapterIds: _baseline, ...state }) => state);
 
   checkFollowing = async (only?: OnlineComicRef) => {
-    const all = this.deps.store.all<FollowRecord>("follow");
+    const all = this.deps.store.listFollows();
     const queue = all.filter(
       (state) => !only || comicKey(state.ref) === comicKey(only),
     );
@@ -818,10 +790,7 @@ export class ComicHubController {
         ),
       ),
       preferences: record.preferences || {},
-      bookmarks: this.deps.store
-        .all<any>("bookmark")
-        .filter((b) => b.chapterKey === chapterKey(ref))
-        .map((b) => b.bookmark),
+      bookmarks: this.deps.store.listBookmarksForChapter(chapterKey(ref)),
     };
   };
 
@@ -838,7 +807,7 @@ export class ComicHubController {
     )
       throw new Error("无效阅读位置");
     await this.details(ref);
-    this.deps.store.set("progress", chapterKey(ref), progress);
+    this.deps.store.setProgressForChapter(ref, progress);
     const record = this.deps.store.get<SavedComic>("comic", comicKey(ref))!;
     record.opened = Date.now();
     record.lastChapterId = ref.chapterId;

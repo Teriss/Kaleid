@@ -54,11 +54,13 @@ export class ComicDownloadManager {
   ) {}
 
   initializeOnStartup() {
-    for (const task of this.deps.store.all<Download>("download"))
-      if (["queued", "downloading"].includes(task.state)) {
-        task.state = "paused";
-        this.deps.store.set("download", task.id, task);
-      }
+    for (const task of this.deps.store.listDownloadsByStates([
+      "queued",
+      "downloading",
+    ])) {
+      task.state = "paused";
+      this.deps.store.set("download", task.id, task);
+    }
     void this.migrateDownloadFolders().catch(() => {});
   }
 
@@ -626,9 +628,9 @@ export class ComicDownloadManager {
 
   private pumpDownloads() {
     if (this.deps.isClosed()) return;
-    for (const task of this.deps.store.all<Download>("download")) {
+    for (const task of this.deps.store.listDownloadsByStates(["queued"])) {
       if (this.running.size >= 2) break;
-      if (task.state !== "queued" || this.running.has(task.id)) continue;
+      if (this.running.has(task.id)) continue;
       this.running.add(task.id);
       const controller = new AbortController();
       this.jobs.set(task.id, controller);

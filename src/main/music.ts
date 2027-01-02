@@ -21,10 +21,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { randomUUID, createHash, randomBytes } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
 import type { MediaItem } from "../shared/types";
 import type { MusicWindowState } from "../shared/music";
 import { EMPTY_MUSIC_WINDOW_STATE } from "../shared/music";
+import { getOrOpenUnifiedDatabase, type UnifiedDatabase } from "./db";
+import { MusicStore } from "./musicStore";
 import { installMusicMiniWindow } from "./musicMiniWindow";
 import { NETWORK_PROXY_KEYS } from "../shared/networkProxy";
 import type { NetworkProxyManager } from "./networkProxy";
@@ -39,68 +40,22 @@ export function installMusic(
   localCall: (method: string, ...args: any[]) => Promise<any>,
   getTheme: () => "dark" | "light" = () => "dark",
   networkProxy: NetworkProxyManager,
+  unifiedDb?: UnifiedDatabase,
 ) {
   const projectRoot = fs.existsSync(path.join(app.getAppPath(), "vendor"))
     ? app.getAppPath()
     : path.resolve(import.meta.dirname, "../..");
   const root = path.join(projectRoot, "vendor/folia/electron");
-  const directory = path.join(app.getPath("userData"), "music");
+  const userData = app.getPath("userData");
+  const directory = path.join(userData, "music");
   fs.mkdirSync(directory, { recursive: true });
-  const statePath = path.join(directory, "state.json");
-  let disk: Record<string, any> = {};
-  try {
-    disk = JSON.parse(fs.readFileSync(statePath, "utf8"));
-  } catch {
-    /* First run. */
-  }
-  const write = () => {
-    fs.writeFileSync(statePath + ".tmp", JSON.stringify(disk));
-    fs.renameSync(statePath + ".tmp", statePath);
-  };
-  const store = {
-    get: (key: string) => disk[key],
-    set: (key: string, value: unknown) => {
-      disk[key] = value;
-      write();
-    },
-    delete: (key: string) => {
-      delete disk[key];
-      write();
-    },
-  };
-  if (disk.session && disk.session.position !== 0)
-    store.set("session", { ...disk.session, position: 0 });
-  const catalog = new DatabaseSync(path.join(directory, "music.sqlite"));
-  catalog.exec(
-    "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS remote_media(id TEXT PRIMARY KEY,data TEXT NOT NULL,favorite INTEGER NOT NULL DEFAULT 0,opened INTEGER); CREATE INDEX IF NOT EXISTS remote_favorites ON remote_media(favorite); CREATE INDEX IF NOT EXISTS remote_recent ON remote_media(opened DESC);",
+  const musicStore = new MusicStore(
+    unifiedDb ?? getOrOpenUnifiedDatabase(userData),
   );
-  const readRemote = catalog.prepare(
-    "SELECT data,favorite,opened FROM remote_media WHERE id=?",
-  );
-  function remoteItem(id: string): MediaItem | undefined {
-    const row = readRemote.get(id) as any;
-    return row
-      ? {
-          ...JSON.parse(row.data),
-          favorite: Boolean(row.favorite),
-          lastOpened: row.opened ?? undefined,
-        }
-      : undefined;
-  }
-  const saveRemote = catalog.prepare(
-    "INSERT INTO remote_media(id,data,favorite,opened) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-  );
-  if (disk.catalog) {
-    for (const item of Object.values(disk.catalog) as MediaItem[])
-      saveRemote.run(
-        item.id,
-        JSON.stringify(item),
-        Number(item.favorite),
-        item.lastOpened ?? null,
-      );
-    delete disk.catalog;
-    write();
-  }
+  const store = musicStore.asKvStore();
+  const initialSession = store.get("session");
+  if (initialSession && initialSession.position !== 0)
+    store.set("session", { ...initialSession, position: 0 });
   function secret(key: string, value?: string) {
     if (!safeStorage.isEncryptionAvailable())
       throw new Error("系统凭据加密服务不可用");
@@ -108,27 +63,29 @@ export function installMusic(
       store.set(key, safeStorage.encryptString(value).toString("base64"));
       return value;
     }
-    return disk[key]
-      ? safeStorage.decryptString(Buffer.from(disk[key], "base64"))
+    const stored = store.get(key);
+    return stored
+      ? safeStorage.decryptString(Buffer.from(stored, "base64"))
       : "";
   }
   const load = (name: string) => loadCommonJS(path.join(root, name));
   let upgradeJob: Promise<void> | undefined;
   const upgrade = () =>
     (upgradeJob ??= (async () => {
-      if (disk.migrationVersion === 1) return;
+      if (store.get("migrationVersion") === 1) return;
       const backup = await localCall("backupMusicDatabase");
       const [session, playlists] = await Promise.all([
         localCall("musicSession"),
         localCall("musicPlaylists"),
       ]);
-      if (!disk.session && session) disk.session = session;
-      disk.playlists ??= playlists;
-      if (disk.playlists.length !== playlists.length)
+      if (!store.get("session") && session) store.set("session", session);
+      if (!musicStore.hasPlaylistsInitialized()) {
+        musicStore.replacePlaylists(playlists);
+      }
+      if (musicStore.listPlaylists().length !== playlists.length)
         throw new Error("歌单迁移核对失败");
-      disk.migrationBackup = backup;
-      disk.migrationVersion = 1;
-      write();
+      store.set("migrationBackup", backup);
+      store.set("migrationVersion", 1);
     })().catch((error) => {
       upgradeJob = undefined;
       throw error;
@@ -350,7 +307,7 @@ export function installMusic(
     return result;
   }
   function navUrl(operation: string, params: Record<string, any> = {}) {
-    const config = disk.navidrome;
+    const config = store.get("navidrome");
     if (!config) throw new Error("请先配置 Navidrome 服务器");
     const salt = randomBytes(12).toString("hex");
     const token = createHash("md5")
@@ -435,70 +392,34 @@ export function installMusic(
       if (method === "upgrade") return upgrade();
       if (method === "playlists") {
         await upgrade();
-        return disk.playlists ?? [];
+        return musicStore.listPlaylists();
       }
       if (method === "savePlaylist") {
         await upgrade();
-        const input = args[0];
-        const existing = disk.playlists.find((row: any) => row.id === input.id);
-      const saved = {
-        id: existing?.id ?? randomUUID(),
-        name: input.name.trim().slice(0, 100),
-        songIds: [...new Set(input.songIds)],
-        createdAt: existing?.createdAt ?? Date.now(),
-        updatedAt: Date.now(),
-      };
-      store.set("playlists", [
-        ...disk.playlists.filter((row: any) => row.id !== saved.id),
-        saved,
-      ]);
-      return saved;
-    }
-    if (method === "deletePlaylist") {
-      await upgrade();
-      store.set(
-        "playlists",
-        disk.playlists.filter((row: any) => row.id !== args[0]),
-      );
-      return;
-    }
-    if (method === "favorite" || method === "opened") {
-      const item = remoteItem(args[0]);
-      if (!item || item.kind) throw new Error("该歌曲不可用");
-      if (method === "favorite")
-        catalog
-          .prepare("UPDATE remote_media SET favorite=? WHERE id=?")
-          .run(Number(Boolean(args[1])), item.id);
-      else
-        catalog
-          .prepare("UPDATE remote_media SET opened=? WHERE id=?")
-          .run(Date.now(), item.id);
-      return;
-    }
-    if (method === "special") {
-      const where =
-        (args[0] === "favorites" ? "favorite=1" : "opened IS NOT NULL") +
-        " AND (id LIKE 'online:netease:%' OR id LIKE 'online:qq:%' OR id LIKE 'online:ytm:%')";
-      const offset = Math.max(0, Number(args[1]) || 0),
-        limit = Math.max(0, Math.min(100, Number(args[2]) || 0));
-      const rows = catalog
-        .prepare(
-          `SELECT id FROM remote_media WHERE ${where} ORDER BY opened DESC,id LIMIT ? OFFSET ?`,
-        )
-        .all(limit, offset) as any[];
-      const items = rows.map((row) => remoteItem(row.id));
-      remember(items);
-      return {
-        items,
-        total: (
-          catalog
-            .prepare(
-              `SELECT COUNT(*) AS count FROM remote_media WHERE ${where}`,
-            )
-            .get() as any
-        ).count,
-      };
-    }
+        return musicStore.savePlaylist(args[0]);
+      }
+      if (method === "deletePlaylist") {
+        await upgrade();
+        musicStore.deletePlaylist(args[0]);
+        return;
+      }
+      if (method === "favorite" || method === "opened") {
+        const item = musicStore.getRemoteItem(args[0]);
+        if (!item || item.kind) throw new Error("该歌曲不可用");
+        if (method === "favorite")
+          musicStore.setRemoteFavorite(item.id, Boolean(args[1]));
+        else musicStore.markRemoteOpened(item.id, Date.now());
+        return;
+      }
+      if (method === "special") {
+        const result = musicStore.querySpecial(
+          args[0] === "favorites" ? "favorites" : "recent",
+          args[1],
+          args[2],
+        );
+        remember(result.items);
+        return result;
+      }
     if (method === "models")
       return Promise.all(
         manifest.models.map(async (m: any) => ({
@@ -509,13 +430,15 @@ export function installMusic(
         })),
       );
     if (method === "downloadModel") return downloadModel(args[0]);
-    if (method === "aiConfig")
+    if (method === "aiConfig") {
+      const ai = store.get("ai");
       return {
-        provider: disk.ai?.provider ?? "openai",
-        url: disk.ai?.url ?? "https://api.openai.com/v1/chat/completions",
-        model: disk.ai?.model ?? "",
-        configured: Boolean(disk["ai-key"]),
+        provider: ai?.provider ?? "openai",
+        url: ai?.url ?? "https://api.openai.com/v1/chat/completions",
+        model: ai?.model ?? "",
+        configured: Boolean(store.get("ai-key")),
       };
+    }
     if (method === "saveAI") {
       const config = args[0];
       if (
@@ -535,10 +458,11 @@ export function installMusic(
         url.hash
       )
         throw new Error("无效的 AI 服务地址");
+      const existingAi = store.get("ai");
       if (
-        disk.ai &&
-        (disk.ai.provider !== config.provider ||
-          new URL(disk.ai.url).origin !== url.origin) &&
+        existingAi &&
+        (existingAi.provider !== config.provider ||
+          new URL(existingAi.url).origin !== url.origin) &&
         !config.key
       )
         throw new Error("更换服务后需要重新输入 API Key");
@@ -551,8 +475,8 @@ export function installMusic(
       return;
     }
     if (method === "generateTheme") {
-      const config = disk.ai;
-      if (!config || !disk["ai-key"]) throw new Error("请先配置 AI 服务");
+      const config = store.get("ai");
+      if (!config || !store.get("ai-key")) throw new Error("请先配置 AI 服务");
       const client = load("aiTextClient.cjs");
       const prompts = load("yingjianThemePrompt.cjs");
       const view = {
@@ -593,7 +517,7 @@ export function installMusic(
       );
       return dual;
     }
-    if (method === "navidromeConfig") return disk.navidrome ?? null;
+    if (method === "navidromeConfig") return store.get("navidrome") ?? null;
     if (method === "saveNavidrome") {
       const config = args[0];
       const url = new URL(config.url);
@@ -811,40 +735,20 @@ export function installMusic(
     }
     if (method === "resource") return resource(args[0], args[1]);
     if (method === "saveCatalog") {
-      const items = args[0] as MediaItem[];
-      catalog.exec("BEGIN");
-      try {
-        for (const item of items)
-          if (item.sourceRef && item.sourceRef.kind !== "local")
-            saveRemote.run(
-              item.id,
-              JSON.stringify({
-                ...item,
-                remoteAudio: undefined,
-                remoteCover: undefined,
-              }),
-              Number(item.favorite),
-              item.lastOpened ?? null,
-            );
-        catalog.exec("COMMIT");
-      } catch (error) {
-        catalog.exec("ROLLBACK");
-        throw error;
-      }
+      musicStore.saveRemoteItems(args[0] as MediaItem[]);
       return;
     }
     if (method === "items") {
-      const rows = args[0]
-        .slice(0, 1000)
-        .map((id: string) => remoteItem(id))
-        .filter(Boolean);
+      const rows = musicStore.getRemoteItems(args[0] as string[]);
       remember(rows);
       return rows;
     }
-    if (method === "session")
-      return disk.session
-        ? { session: { ...disk.session, position: 0 }, items: [] }
+    if (method === "session") {
+      const currentSession = store.get("session");
+      return currentSession
+        ? { session: { ...currentSession, position: 0 }, items: [] }
         : null;
+    }
     if (method === "saveSession") {
       store.set("session", { ...args[0], position: 0 });
       return;
@@ -892,22 +796,14 @@ export function installMusic(
     mini.destroy();
     void bridges.get("qq-backend")?.stop();
     void bridges.get("ytm")?.shutdown();
-    catalog.close();
+    musicStore.close();
   });
   return {
     closeWindows() {
       mini.close();
     },
     clearRecent(id?: string) {
-      if (id !== undefined && !remoteItem(id))
-        throw new Error("该历史条目不可用");
-      return Number(
-        catalog
-          .prepare(
-            `UPDATE remote_media SET opened=NULL WHERE opened IS NOT NULL${id ? " AND id=?" : ""}`,
-          )
-          .run(...(id ? [id] : [])).changes,
-      );
+      return musicStore.clearRecent(id);
     },
   };
 }

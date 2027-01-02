@@ -1,5 +1,4 @@
 import { app, type BrowserWindow } from "electron";
-import path from "node:path";
 import type { NetworkProxyManager } from "../networkProxy";
 import type {
   ComicHubList,
@@ -15,6 +14,7 @@ import type {
   Progress,
 } from "../../shared/types";
 import { createChangeSender, type ChangeSender } from "../onlineChange";
+import { getOrOpenUnifiedDatabase, type UnifiedDatabase } from "../db";
 import { OnlineComicStore } from "./store";
 import { ComicSourceRegistry } from "./sourceRegistry";
 import { ComicSessionAuth } from "./sessionAuth";
@@ -39,8 +39,11 @@ export class OnlineComicService implements Omit<
     here: string,
     readonly root: string,
     networkProxy: NetworkProxyManager,
+    unifiedDb?: UnifiedDatabase,
   ) {
-    this.store = new OnlineComicStore(path.join(root, "comic-online.sqlite"));
+    this.store = new OnlineComicStore(
+      unifiedDb ?? getOrOpenUnifiedDatabase(root),
+    );
     this.change = createChangeSender((event) => {
       if (!this.closed) getWindow()?.webContents.send("comic:change", event);
     });
@@ -198,12 +201,14 @@ export function installOnlineComics(
   getWindow: () => BrowserWindow | null,
   here: string,
   networkProxy: NetworkProxyManager,
+  unifiedDb?: UnifiedDatabase,
 ) {
   const service = new OnlineComicService(
     getWindow,
     here,
     app.getPath("userData"),
     networkProxy,
+    unifiedDb,
   );
   registerOnlineComicsIpc(getWindow, service);
   return service;

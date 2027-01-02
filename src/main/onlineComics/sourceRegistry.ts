@@ -593,13 +593,10 @@ export class ComicSourceRegistry {
         const meta = candidate.meta;
         const state = candidate.state;
         await cleanup();
-        const resumable = this.deps.store
-          .all<Download>("download")
-          .filter(
-            (task) =>
-              task.sourceId === duplicate.id &&
-              ["queued", "downloading"].includes(task.state),
-          );
+        const resumable = this.deps.store.listDownloadsByStates(
+          ["queued", "downloading"],
+          duplicate.id,
+        );
         for (const task of resumable) await this.deps.pauseDownload(task.id);
         await this.unload(duplicate);
         Object.assign(duplicate, {
@@ -661,12 +658,11 @@ export class ComicSourceRegistry {
     const s = this.source(id);
     if (typeof enabled !== "boolean") throw new Error("无效状态");
     if (!enabled) {
-      for (const task of this.deps.store.all<Download>("download"))
-        if (
-          task.sourceId === id &&
-          ["queued", "downloading"].includes(task.state)
-        )
-          await this.deps.pauseDownload(task.id);
+      for (const task of this.deps.store.listDownloadsByStates(
+        ["queued", "downloading"],
+        id,
+      ))
+        await this.deps.pauseDownload(task.id);
       await this.unload(s);
     }
     s.enabled = enabled;
@@ -676,9 +672,11 @@ export class ComicSourceRegistry {
 
   uninstall = async (id: string) => {
     const s = this.source(id);
-    for (const job of this.deps.store.all<Download>("download"))
-      if (job.sourceId === id && ["queued", "downloading"].includes(job.state))
-        await this.deps.pauseDownload(job.id);
+    for (const job of this.deps.store.listDownloadsByStates(
+      ["queued", "downloading"],
+      id,
+    ))
+      await this.deps.pauseDownload(job.id);
     await this.unload(s);
     await this.deps.getAuth().sourceSession(s).clearStorageData();
     this.sourcesMap.delete(id);

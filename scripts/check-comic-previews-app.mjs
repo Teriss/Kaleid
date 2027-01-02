@@ -177,10 +177,10 @@ try {
 
   // Simulate a pre-upgrade snapshot without touching chapter/progress identities.
   await app.close(); app = undefined;
-  const db = new DatabaseSync(path.join(root, "comic-online.sqlite"));
-  const old = db.prepare("SELECT id,value FROM records WHERE kind='comic'").all().find((row) => JSON.parse(row.value).ref.comicId === "static");
-  const record = JSON.parse(old.value); delete record.details.hasChapters; delete record.details.hasThumbnailLoader; delete record.details.thumbnails;
-  db.prepare("UPDATE records SET value=? WHERE kind='comic' AND id=?").run(JSON.stringify(record), old.id); db.close();
+  const db = new DatabaseSync(path.join(root, "kaleid.sqlite"));
+  const old = db.prepare("SELECT comic_key AS id, details_json AS value FROM comics WHERE comic_id='static' AND deleted_at IS NULL").get();
+  const details = JSON.parse(old.value); delete details.hasChapters; delete details.hasThumbnailLoader; delete details.thumbnails;
+  db.prepare("UPDATE comics SET details_json=? WHERE comic_key=?").run(JSON.stringify(details), old.id); db.close();
   await start();
   const before = counts.details.static;
   await call("enable", staticSource.id, false);

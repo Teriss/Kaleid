@@ -10,6 +10,7 @@ import type {
   OnlineNovelRef,
 } from "../../shared/onlineNovels";
 import { createChangeSender, type ChangeSender } from "../onlineChange";
+import { getOrOpenUnifiedDatabase, type UnifiedDatabase } from "../db";
 import { NovelStore } from "./store";
 import { NovelSessionAuth } from "./sessionAuth";
 import { NovelSourceRegistry } from "./sourceRegistry";
@@ -31,10 +32,13 @@ export class OnlineNovelService {
     getWindow: () => BrowserWindow | null,
     userData: string,
     networkProxy: NetworkProxyManager,
+    unifiedDb?: UnifiedDatabase,
   ) {
     this.root = path.join(userData, "novel-online");
     mkdirSync(this.root, { recursive: true });
-    this.store = new NovelStore(path.join(this.root, "library.sqlite"));
+    this.store = new NovelStore(
+      unifiedDb ?? getOrOpenUnifiedDatabase(userData),
+    );
     this.change = createChangeSender((event) => {
       if (!this.closed) getWindow()?.webContents.send("novel:change", event);
     });
@@ -209,11 +213,13 @@ export class OnlineNovelService {
 export function installOnlineNovels(
   getWindow: () => BrowserWindow | null,
   networkProxy: NetworkProxyManager,
+  unifiedDb?: UnifiedDatabase,
 ) {
   const service = new OnlineNovelService(
     getWindow,
     app.getPath("userData"),
     networkProxy,
+    unifiedDb,
   );
   registerOnlineNovelsIpc(getWindow, service);
   return service;

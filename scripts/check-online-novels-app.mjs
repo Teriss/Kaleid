@@ -481,13 +481,13 @@ try {
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
     const path = process.getBuiltinModule("node:path");
     const db = new DatabaseSync(
-      path.join(app.getPath("userData"), "novel-online", "library.sqlite"),
+      path.join(app.getPath("userData"), "kaleid.sqlite"),
       { readOnly: true },
     );
     try {
       const row = db
         .prepare(
-          "SELECT value FROM records WHERE kind='source' AND id='lightnovelshelf'",
+          "SELECT settings_json AS value FROM novel_sources WHERE id='lightnovelshelf' AND deleted_at IS NULL",
         )
         .get();
       return (
