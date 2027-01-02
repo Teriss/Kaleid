@@ -1,0 +1,122 @@
+/* Unified Kaleid semantic design tokens.
+ * Imported first in renderer startup before legacy global styles and theme overrides. */
+:root {
+  color-scheme: dark;
+
+  /* Theme core colors */
+  --ui-highlight: 255 255 255;
+  --app-bg: #141414;
+  --app-surface: #242424;
+  --app-text: #ededed;
+  --app-muted: #999;
+  --app-line: #ffffff18;
+
+  /* Semantic color & surface aliases */
+  --color-bg: var(--app-bg);
+  --color-surface: var(--app-surface);
+  --color-surface-elevated: var(--ui-252525, #252525);
+  --color-surface-capsule: var(--ui-1e1e1ed9, #1e1e1ed9);
+  --color-surface-toast: light-dark(
+    color-mix(in srgb, var(--app-surface) 90.98%, transparent),
+    #29292ce8
+  );
+  --color-text: var(--app-text);
+  --color-text-secondary: var(--ui-ccc, #ccc);
+  --color-text-muted: var(--app-muted);
+  --color-text-subtle: var(--ui-777, #777);
+  --color-border: var(--app-line);
+  --color-border-subtle: rgb(var(--ui-highlight) / 0.055);
+  --color-hover-surface: var(--ui-ffffff17, #ffffff17);
+  --color-accent: var(--app-text);
+  --color-danger: #d27464;
+  --color-danger-text: #d8b4b4;
+  --color-window-close-hover: #c42b1c;
+  --color-window-close-active: #a92316;
+
+  /* Legacy short aliases */
+  --muted: var(--app-muted);
+  --accent: var(--app-text);
+  --line: var(--app-line);
+
+  /* Typography */
+  --font-sans: Inter, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-size-2xs: 10px;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-base: 13px;
+  --font-size-md: 15px;
+  --font-size-lg: 16px;
+  --font-size-xl: 18px;
+  --font-size-2xl: 20px;
+  --font-weight-medium: 550;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 650;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-4-5: 18px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Border radii */
+  --radius-xs: 4px;
+  --radius-sm: 7px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 18px;
+  --radius-capsule: 25px;
+  --radius-pill: 999px;
+  --radius-round: 50%;
+
+  /* Z-index layers */
+  --z-base: 1;
+  --z-chrome: 10;
+  --z-capsule: 12;
+  --z-content-chrome: 22;
+  --z-auto-chrome: 24;
+  --z-back-nav: 26;
+  --z-menu-trigger: 46;
+  --z-floating: 55;
+  --z-queue: 56;
+  --z-dropdown: 70;
+  --z-overlay: 100;
+  --z-toast: 100;
+  --z-context: 1000;
+  --z-titlebar-edge: 10001;
+  --z-titlebar: 10002;
+
+  /* Motion & transitions */
+  --duration-fast: 120ms;
+  --duration-normal: 160ms;
+  --duration-medium: 180ms;
+  --duration-slow: 220ms;
+  --duration-panel: 420ms;
+  --ease-standard: ease;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Blur & elevation */
+  --blur-sm: 12px;
+  --blur-md: 15px;
+  --blur-lg: 20px;
+  --shadow-floating: 0 8px 32px var(--ui-0002, #0002);
+  --shadow-toast: 0 10px 40px var(--ui-0004, #0004);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ui-highlight: 30 40 30;
+  --app-bg: #eeefec;
+  --app-surface: #fafbf8;
+  --app-text: #242a25;
+  --app-muted: #626b63;
+  --app-line: #243a2526;
+  --color-danger-text: #8c3434;
+}

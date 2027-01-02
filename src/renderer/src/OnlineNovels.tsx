@@ -22,6 +22,7 @@ import {
 } from "./onlineNovels/NovelHub";
 import "./onlineComics.css";
 import "./onlineNovels.css";
+import novelStyles from "./onlineNovels/OnlineNovels.module.css";
 
 export default function OnlineNovels({
   scope,
@@ -93,7 +94,7 @@ export default function OnlineNovels({
       {ctrl.section !== "sources" && (
         <>
           <button
-            className="reading-menu-trigger icon-button"
+            className={`${novelStyles.readingMenuTrigger} icon-button`}
             aria-label="打开小说菜单"
             onClick={() => ctrl.setMenuOpen(true)}
           >

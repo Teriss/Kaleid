@@ -31,6 +31,8 @@ import type {
 import type { QueryClient } from "@tanstack/react-query";
 import { Cover } from "../components";
 import SourceOrderList from "../SourceOrderList";
+import downloadStyles from "../onlineComics/ComicDownloads.module.css";
+import novelStyles from "./OnlineNovels.module.css";
 import {
   HomeSectionToggle,
   ReadingHomeSearch,
@@ -418,7 +420,7 @@ export function NovelDownloadsToolbarControls({
   return (
     <>
       <div
-        className="comic-download-source-tabs"
+        className={downloadStyles.sourceTabs}
         role="tablist"
         aria-label="已下载来源分类"
       >
@@ -426,7 +428,9 @@ export function NovelDownloadsToolbarControls({
           type="button"
           role="tab"
           aria-selected={downloadSourceFilter === "all"}
-          className={downloadSourceFilter === "all" ? "active" : ""}
+          className={
+            downloadSourceFilter === "all" ? downloadStyles.sourceTabActive : ""
+          }
           onClick={() => setDownloadSourceFilter("all")}
         >
           全部 <span>{totalMatches}</span>
@@ -437,14 +441,18 @@ export function NovelDownloadsToolbarControls({
             role="tab"
             key={source.id}
             aria-selected={downloadSourceFilter === source.id}
-            className={downloadSourceFilter === source.id ? "active" : ""}
+            className={
+              downloadSourceFilter === source.id
+                ? downloadStyles.sourceTabActive
+                : ""
+            }
             onClick={() => setDownloadSourceFilter(source.id)}
           >
             {source.name} <span>{source.count}</span>
           </button>
         ))}
       </div>
-      <div className="comic-download-search">
+      <div className={downloadStyles.search}>
         {downloadSearchOpen && (
           <input
             ref={searchInputRef}
@@ -457,7 +465,7 @@ export function NovelDownloadsToolbarControls({
         )}
         <button
           type="button"
-          className={`text-button${downloadSearchOpen ? " active" : ""}`}
+          className={`text-button${downloadSearchOpen ? ` ${downloadStyles.searchActive}` : ""}`}
           aria-label={downloadSearchOpen ? "关闭已下载搜索" : "搜索已下载小说"}
           aria-expanded={downloadSearchOpen}
           title="搜索已下载小说（Ctrl+F）"
@@ -475,7 +483,7 @@ export function NovelDownloadsToolbarControls({
         </button>
       </div>
       <select
-        className="comic-download-sort"
+        className={downloadStyles.sort}
         aria-label="已下载小说排序方式"
         value={downloadSort}
         onChange={(event) => setDownloadSort(event.target.value)}
@@ -540,7 +548,7 @@ export function NovelLibraryView({
             .filter((follow) => follow.error || follow.newChapterIds.length)
             .map((follow) => (
               <p
-                className={follow.error ? "novel-error" : "novel-muted"}
+                className={follow.error ? "novel-error" : novelStyles.muted}
                 key={`${follow.sourceId}:${follow.novelId}`}
               >
                 {followingList.find((novel) => sameNovel(novel, follow))
@@ -570,7 +578,7 @@ export function NovelLibraryView({
           }
         />
       ) : (
-        <p className="novel-muted">
+        <p className={novelStyles.muted}>
           {section === "downloads"
             ? downloadSearchTerms.length
               ? "没有匹配的已下载小说"

@@ -649,9 +649,6 @@
 [data-motion="reduced"] .online-comics.is-detail-fallback-fade > * {
   animation: none !important;
 }
-.comic-discovery-choice {
-  align-self: flex-start;
-}
 .online-option {
   display: flex;
   align-items: center;
@@ -859,20 +856,6 @@
   font-size: 11px;
   overflow-wrap: anywhere;
 }
-.online-repositories {
-  font-size: 11px;
-  opacity: 0.7;
-}
-.online-repositories > div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.online-repositories .text-button {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .online-settings {
   display: flex;
   flex-direction: column;
@@ -979,69 +962,6 @@
   min-height: 42px;
   flex-shrink: 0;
   color: var(--app-muted);
-}
-.comic-download-source-tabs {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.comic-download-source-tabs button {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 11px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--app-muted);
-  font: inherit;
-  cursor: pointer;
-}
-.comic-download-source-tabs button:hover,
-.comic-download-source-tabs button.active {
-  border-color: var(--app-line);
-  background: color-mix(in srgb, var(--app-surface) 86%, transparent);
-  color: var(--app-text);
-}
-.comic-download-source-tabs button span {
-  color: var(--app-muted);
-  font-size: 0.88em;
-  font-variant-numeric: tabular-nums;
-}
-.comic-download-search {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
-}
-.comic-download-search input {
-  width: clamp(180px, 24vw, 340px);
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--app-line);
-  border-radius: 8px;
-  background: var(--app-surface);
-  color: var(--app-text);
-  font: inherit;
-}
-.comic-download-search input::placeholder {
-  color: var(--app-muted);
-}
-.comic-download-search button.active {
-  color: var(--app-text);
-}
-.comic-download-sort {
-  flex: 0 0 auto;
-  height: 34px;
-  padding: 0 9px !important;
-  font: inherit;
-  cursor: pointer;
 }
 .comic-detail-back {
   display: inline-flex;
@@ -1249,22 +1169,6 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-}
-.online-detail-heading {
-  display: flex;
-  gap: 28px;
-  align-items: center;
-  margin: 20px 0;
-}
-.online-detail-heading > img {
-  width: 160px;
-  max-height: 230px;
-  object-fit: contain;
-  border-radius: 8px;
-}
-.online-detail-heading h1 {
-  font-size: 26px;
-  margin: 0 0 14px;
 }
 .online-description {
   white-space: pre-wrap;

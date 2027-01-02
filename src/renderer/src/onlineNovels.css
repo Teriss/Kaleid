@@ -1,73 +1,41 @@
 .online-novels {
-  color: var(--app-text);
-}
-.reading-menu-trigger {
-  position: fixed;
-  z-index: 46;
-  left: 0;
-  top: 46%;
-  opacity: 0;
-  -webkit-app-region: no-drag;
-}
-.reading-menu-trigger:hover {
-  opacity: 1;
+  color: var(--color-text);
 }
 .online-novels input:not([type="checkbox"]),
 .online-novels select {
-  border: 1px solid var(--app-line);
-  border-radius: 8px;
-  padding: 9px 12px;
-  background: var(--app-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 9px var(--space-3);
+  background: var(--color-surface);
   color: inherit;
-}
-.novel-field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 420px;
-}
-.novel-login {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-}
-.novel-muted {
-  color: var(--app-muted);
-  font-size: 13px;
-  line-height: 1.7;
 }
 .novel-error {
   padding: 14px;
-  border: 1px solid color-mix(in srgb, #d27464 50%, var(--app-line));
-  background: color-mix(in srgb, #d27464 7%, var(--app-bg));
+  border: 1px solid color-mix(in srgb, var(--color-danger) 50%, var(--color-border));
+  background: color-mix(in srgb, var(--color-danger) 7%, var(--color-bg));
   border-radius: 9px;
-  font-size: 13px;
+  font-size: var(--font-size-base);
   overflow-wrap: anywhere;
 }
 .novel-error button {
-  color: var(--app-text);
+  color: var(--color-text);
   background: transparent;
-  padding: 6px 10px;
-  border-radius: 7px;
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-sm);
 }
 .novel-error button:hover {
-  background: var(--app-surface);
+  background: var(--color-surface);
 }
 .novel-results-layout {
   overflow: hidden;
 }
-.novel-volumes {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
 .novel-volume h3 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 550;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
 }
 .novel-volume > .comic-detail-section-heading {
-  margin: 12px 0;
+  margin: var(--space-3) 0;
 }
 .novel-volume .online-chapters > div > button > span {
   overflow-wrap: anywhere;
@@ -78,8 +46,8 @@
 .novel-reader-surface {
   position: fixed;
   inset: 0;
-  z-index: 100;
-  background: var(--app-bg);
+  z-index: var(--z-overlay);
+  background: var(--color-bg);
 }
 .novel-reader-surface .epub-host iframe {
   background: var(--reader-bg);
@@ -88,21 +56,12 @@
   display: block;
   width: 100%;
   text-align: left;
-  padding: 12px;
+  padding: var(--space-3);
   color: var(--reader-fg);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .novel-reader-surface .reader-drawer-list > div > button.current {
   background: color-mix(in srgb, var(--reader-accent) 15%, transparent);
-}
-.novel-reader-pending {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  padding: 40px;
 }
 .browser-shell:has(.has-novel-reader) .main-chrome {
   visibility: hidden;

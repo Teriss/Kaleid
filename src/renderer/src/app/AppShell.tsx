@@ -23,6 +23,7 @@ import Viewer from "../Viewers";
 import { buildContentNavigation } from "./ContentNavigationBar";
 import DialogsHost from "./DialogsHost";
 import MediaViewport from "./MediaViewport";
+import styles from "./AppShell.module.css";
 import type { LibrarySession } from "./useLibrarySession";
 import type { MediaActions } from "./useMediaActions";
 import type { NavigationController } from "./useNavigationController";
@@ -201,17 +202,17 @@ export default function AppShell({ nav, session, actions }: AppShellProps) {
           )}
         </AutoHideNavigation>
         {canReturnToParent && (
-          <nav className="browse-back-nav" aria-label="返回导航">
+          <nav className={styles.browseBackNav} aria-label="返回导航">
             <button
               type="button"
-              className="text-button browse-back-button"
+              className={`text-button ${styles.browseBackButton}`}
               aria-label="返回上一级"
               title="返回上一级"
               onClick={nav.goBack}
             >
               <ChevronLeft size={17} />
             </button>
-            <strong className="browse-back-title">{title}</strong>
+            <strong className={styles.browseBackTitle}>{title}</strong>
           </nav>
         )}
         {contentNavigation &&
@@ -227,7 +228,7 @@ export default function AppShell({ nav, session, actions }: AppShellProps) {
             </AutoHideNavigation>
           )}
         {activeScans.length > 0 && (
-          <div className="scan-capsule">
+          <div className={styles.scanCapsule}>
             <LoaderCircle size={12} className="spin" />
             <span>{activeScans[0].processed}</span>
             <button
@@ -244,7 +245,7 @@ export default function AppShell({ nav, session, actions }: AppShellProps) {
         )}
         {media.error && media.total > 0 && (
           <button
-            className="page-retry"
+            className={styles.pageRetry}
             onClick={() => {
               media.source.retry();
               void media.source.ensure([media.anchorIndex]);
@@ -255,7 +256,7 @@ export default function AppShell({ nav, session, actions }: AppShellProps) {
         )}
         {navigationRetry && (
           <button
-            className="page-retry"
+            className={styles.pageRetry}
             onClick={() =>
               nav.navigate(navigationRetry, true, false, "replace")
             }
@@ -371,7 +372,10 @@ export default function AppShell({ nav, session, actions }: AppShellProps) {
       )}
       <VideoExportTasks />
       {toast && (
-        <div className={`toast ${toastKind}`} role="status">
+        <div
+          className={`toast ${styles.toast}${toastKind === "error" ? ` error ${styles.toastError}` : toastKind ? ` ${toastKind}` : ""}`}
+          role="status"
+        >
           <span>{toast}</span>
           <button
             aria-label="关闭提示"

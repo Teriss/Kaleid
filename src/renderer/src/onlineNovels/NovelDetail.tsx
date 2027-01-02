@@ -20,6 +20,7 @@ import { ReadingDetailHero, ReadingDetailSkeleton } from "../ReadingHub";
 import { act, useApp } from "../store";
 import { api, type NovelLibraryKey } from "./shared";
 import { useOnlineNovelsStore } from "./store";
+import styles from "./OnlineNovels.module.css";
 
 export default function NovelDetail({
   novelRef,
@@ -270,7 +271,7 @@ export default function NovelDetail({
                 下载未读
               </button>
             </div>
-            <div className="novel-volumes">
+            <div className={styles.volumes}>
               {details.chapters
                 .reduce<{ title: string; chapters: typeof details.chapters }[]>(
                   (volumes, chapter) => {
@@ -399,7 +400,7 @@ export default function NovelDetail({
               }}
             />
           ) : (
-            <div className="novel-reader-pending">
+            <div className={styles.readerPending}>
               <button className="button secondary" onClick={back}>
                 返回目录
               </button>

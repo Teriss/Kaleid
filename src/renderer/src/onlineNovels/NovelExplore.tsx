@@ -48,6 +48,7 @@ import {
   type NovelSearchState,
 } from "./shared";
 import { useOnlineNovelsStore } from "./store";
+import novelStyles from "./OnlineNovels.module.css";
 
 export default function NovelExplore({
   scope,
@@ -772,7 +773,7 @@ export default function NovelExplore({
             {!busy &&
               scope.search &&
               !Object.values(groups).some((g) => g.novels.length) && (
-                <p className="novel-muted">
+                <p className={novelStyles.muted}>
                   {Object.keys(errors).length ===
                   sources.filter((s) => s.enabled).length
                     ? "所有源搜索失败，请检查上方错误后重试"
@@ -817,7 +818,9 @@ export default function NovelExplore({
                 if (state && itemPage) state.visiblePage = itemPage;
               }}
             />
-            {!result.novels.length && <p className="novel-muted">未找到小说</p>}
+            {!result.novels.length && (
+              <p className={novelStyles.muted}>未找到小说</p>
+            )}
             {(!singleSearch || resultMode === "pagination") && (
               <ReadingPagination
                 page={result.page}

@@ -4,6 +4,7 @@ import type { BrowseMemory } from "../../../shared/types";
 import { availableScope } from "../layouts/memory";
 import WallMenu, { openWallSearch } from "../layouts/WallMenu";
 import MusicSources from "../music/MusicSources";
+import styles from "./AppShell.module.css";
 import type { LibrarySession } from "./useLibrarySession";
 import type { NavigationController } from "./useNavigationController";
 
@@ -46,7 +47,7 @@ export function buildContentNavigation(
   const basicContentNavigation =
     currentType === "music" &&
     (musicWall || (scope.view !== "favorites" && scope.view !== "recent")) ? (
-      <div className="content-navigation-body">
+      <div className={`content-navigation-body ${styles.contentNavigationBody}`}>
         <MusicSources
           wall={musicWall && remoteMusic}
           filter={wallFilter}
@@ -75,7 +76,7 @@ export function buildContentNavigation(
 
   if (wallView && scope.view !== "libraries" && (!musicWall || !remoteMusic)) {
     return (
-      <div className="content-navigation-body">
+      <div className={`content-navigation-body ${styles.contentNavigationBody}`}>
         <WallMenu
           identity={key + ":" + searchTerm}
           title={title}

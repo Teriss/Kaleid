@@ -15,6 +15,7 @@ import {
 } from "./queries";
 import { api, type NovelRepositoryEntry } from "./shared";
 import { useOnlineNovelsStore } from "./store";
+import styles from "./OnlineNovels.module.css";
 
 export default function SourceManager({
   active,
@@ -321,7 +322,7 @@ export default function SourceManager({
         >
           {Object.entries(editingSourceInfo?.settings || {}).map(
             ([key, schema]) => (
-              <label className="novel-field" key={key}>
+              <label className={styles.field} key={key}>
                 {schema.title || key}
                 {schema.type === "select" ? (
                   <select
@@ -542,7 +543,7 @@ export default function SourceManager({
           }}
         >
           <form
-            className="novel-login"
+            className={styles.login}
             onSubmit={(event) => {
               event.preventDefault();
               setLoginBusy(true);
@@ -557,7 +558,7 @@ export default function SourceManager({
                 .finally(() => setLoginBusy(false));
             }}
           >
-            <label className="novel-field">
+            <label className={styles.field}>
               邮箱
               <input
                 type="email"
@@ -567,7 +568,7 @@ export default function SourceManager({
                 required
               />
             </label>
-            <label className="novel-field">
+            <label className={styles.field}>
               密码
               <input
                 type="password"

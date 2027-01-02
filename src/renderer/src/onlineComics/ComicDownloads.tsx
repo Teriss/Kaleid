@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import { DownloadQueueModal, type DownloadQueueGroup } from "../ReadingHub";
 import { api } from "./shared";
 import { useOnlineComicsStore } from "./store";
+import styles from "./ComicDownloads.module.css";
 
 export function ComicDownloadsToolbarControls({
   active,
@@ -78,7 +79,7 @@ export function ComicDownloadsToolbarControls({
   return (
     <>
       <div
-        className="comic-download-source-tabs"
+        className={styles.sourceTabs}
         role="tablist"
         aria-label="已下载来源分类"
       >
@@ -86,7 +87,9 @@ export function ComicDownloadsToolbarControls({
           type="button"
           role="tab"
           aria-selected={downloadSourceFilter === "all"}
-          className={downloadSourceFilter === "all" ? "active" : ""}
+          className={
+            downloadSourceFilter === "all" ? styles.sourceTabActive : ""
+          }
           onClick={() => setDownloadSourceFilter("all")}
         >
           全部 <span>{totalMatches}</span>
@@ -97,14 +100,16 @@ export function ComicDownloadsToolbarControls({
             role="tab"
             key={source.id}
             aria-selected={downloadSourceFilter === source.id}
-            className={downloadSourceFilter === source.id ? "active" : ""}
+            className={
+              downloadSourceFilter === source.id ? styles.sourceTabActive : ""
+            }
             onClick={() => setDownloadSourceFilter(source.id)}
           >
             {source.name} <span>{source.count}</span>
           </button>
         ))}
       </div>
-      <div className="comic-download-search">
+      <div className={styles.search}>
         {downloadSearchOpen && (
           <input
             ref={searchInputRef}
@@ -117,7 +122,7 @@ export function ComicDownloadsToolbarControls({
         )}
         <button
           type="button"
-          className={`text-button${downloadSearchOpen ? " active" : ""}`}
+          className={`text-button${downloadSearchOpen ? ` ${styles.searchActive}` : ""}`}
           aria-label={downloadSearchOpen ? "关闭已下载搜索" : "搜索已下载漫画"}
           aria-expanded={downloadSearchOpen}
           title="搜索已下载漫画（Ctrl+F）"
@@ -135,7 +140,7 @@ export function ComicDownloadsToolbarControls({
         </button>
       </div>
       <select
-        className="comic-download-sort"
+        className={styles.sort}
         aria-label="已下载漫画排序方式"
         value={downloadSort}
         onChange={(event) => setDownloadSort(event.target.value)}

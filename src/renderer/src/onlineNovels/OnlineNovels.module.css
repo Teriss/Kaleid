@@ -1,0 +1,47 @@
+.readingMenuTrigger {
+  position: fixed;
+  z-index: var(--z-menu-trigger);
+  left: 0;
+  top: 46%;
+  opacity: 0;
+  -webkit-app-region: no-drag;
+}
+
+.readingMenuTrigger:hover {
+  opacity: 1;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 420px;
+}
+
+.login {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.muted {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-base);
+  line-height: 1.7;
+}
+
+.volumes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.readerPending {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4-5);
+  padding: var(--space-10);
+}
