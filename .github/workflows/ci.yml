@@ -54,14 +54,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Rust tests
+        run: cargo test --manifest-path native/Cargo.toml
+
+      - name: Build native script host
+        run: npm run rust:prepare
+
       - name: Typecheck
         run: npm run typecheck
 
       - name: Unit tests
         run: npm run test:unit
-
-      - name: Rust tests
-        run: cargo test --manifest-path native/Cargo.toml
 
       - name: Build
         run: npm run build

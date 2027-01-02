@@ -1,12 +1,7 @@
-import {
-  dialog,
-  safeStorage,
-  utilityProcess,
-  type BrowserWindow,
-} from "electron";
+import { dialog, safeStorage, type BrowserWindow } from "electron";
 import fs from "node:fs/promises";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
+import initCode from "../../../vendor/venera/init.js?raw";
 import { NETWORK_PROXY_KEYS } from "../../shared/networkProxy";
 import type { NetworkProxyManager } from "../networkProxy";
 import type {
@@ -14,6 +9,8 @@ import type {
   ComicRepositoryEntry,
   ComicSourceInfo,
 } from "../../shared/onlineComics";
+import { sourceImage } from "./image";
+import { SourceRuntime, type RuntimeState } from "./runtime";
 import { digest, type OnlineComicStore } from "./store";
 import type { ComicSessionAuth } from "./sessionAuth";
 import { clean, httpURL, sourceURL, type Download, type Source } from "./types";
@@ -22,19 +19,9 @@ export class ComicSourceRegistry {
   readonly sourcesMap = new Map<string, Source>();
   readonly initialized = new Set<string>();
   readonly sourceAbort = new Map<string, AbortController>();
-  private child: ReturnType<typeof utilityProcess.fork>;
-  private requests = new Map<
-    number,
-    {
-      resolve(value: any): void;
-      reject(error: Error): void;
-      timer: ReturnType<typeof setTimeout>;
-    }
-  >();
-  private serial = 0;
+  private runtimes = new Map<string, { token: string; runtime: SourceRuntime }>();
   private loading = new Map<string, Promise<Source>>();
   private initializing = new Map<string, Promise<void>>();
-  private childDead = false;
 
   constructor(
     private deps: {
@@ -74,29 +61,6 @@ export class ComicSourceRegistry {
         });
       }
     }
-    this.child = utilityProcess.fork(
-      path.join(this.deps.here, "comicSourceWorker.js"),
-      [],
-      { serviceName: "Comic Sources" },
-    );
-    this.child.on("message", (msg: any) => {
-      void this.handleMessage(msg);
-    });
-    this.child.on("exit", () => {
-      this.childDead = true;
-      for (const source of this.sourcesMap.values()) {
-        this.sourceAbort.get(source.id)?.abort();
-        this.deps.getAuth().dismissSourceUI(source);
-        source.token = undefined;
-        source.error = "漫画源进程已退出，请重启应用";
-      }
-      for (const request of this.requests.values()) {
-        clearTimeout(request.timer);
-        request.reject(new Error("漫画源进程已退出"));
-      }
-      this.requests.clear();
-      this.deps.onChanged();
-    });
   }
 
   save = (source: Source) => {
@@ -129,86 +93,116 @@ export class ComicSourceRegistry {
     });
   };
 
-  private async handleMessage(msg: any) {
+  private handleRuntimeExit(sourceId: string, token: string, error: Error) {
     if (this.deps.isClosed()) return;
-    if (msg.event === "instance-exit") {
-      const source = this.sourcesMap.get(msg.sourceId);
-      if (source && source.token === msg.token) {
-        this.sourceAbort.get(source.id)?.abort();
-        this.deps.getAuth().dismissSourceUI(source);
-        this.initialized.delete(msg.token);
-        source.token = undefined;
-        source.error = "源运行环境已退出，重试将重新创建：" + String(msg.error);
-        this.deps.onChanged();
-      }
-      return;
+    const entry = this.runtimes.get(sourceId);
+    if (entry && entry.token === token) {
+      this.runtimes.delete(sourceId);
     }
-    if (msg.event === "host") {
-      try {
-        const source = this.sourcesMap.get(msg.sourceId);
-        if (!source || source.token !== msg.token)
-          throw new Error("源实例已失效");
-        const value = await this.deps.getAuth().host(source, msg.message);
-        if (source.token !== msg.token) throw new Error("源实例已失效");
-        if (!this.deps.isClosed() && !this.childDead)
-          this.child.postMessage({ hostResponse: msg.request, value });
-      } catch (error) {
-        if (!this.deps.isClosed() && !this.childDead) {
-          try {
-            this.child.postMessage({
-              hostResponse: msg.request,
-              error: String(error),
-            });
-          } catch {}
-        }
-      }
-      return;
+    const source = this.sourcesMap.get(sourceId);
+    if (source && source.token === token) {
+      this.sourceAbort.get(source.id)?.abort();
+      this.deps.getAuth().dismissSourceUI(source);
+      this.initialized.delete(token);
+      source.token = undefined;
+      source.error = "源运行环境已退出，重试将重新创建：" + String(error);
+      this.deps.onChanged();
     }
-    const source = this.sourcesMap.get(msg.sourceId);
-    if (source && msg.token === source.token && msg.state) {
-      source.state = msg.state;
-      try {
-        this.save(source);
-      } catch (error) {
-        msg.error = String(error);
-      }
-    }
-    const task = this.requests.get(msg.id);
-    if (!task) return;
-    this.requests.delete(msg.id);
-    clearTimeout(task.timer);
-    if (!source || msg.token !== source.token)
-      task.reject(new Error("源实例已失效"));
-    else if (msg.error) task.reject(new Error(msg.error));
-    else task.resolve(msg.result);
   }
 
-  rpc = (source: Source, operation: string, ...args: any[]): Promise<any> => {
-    if (this.deps.isClosed())
-      return Promise.reject(new Error("漫画源服务已关闭"));
-    if (this.childDead)
-      return Promise.reject(new Error("漫画源进程已退出，请重启应用"));
-    const id = ++this.serial;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.requests.delete(id);
-        reject(new Error("漫画源处理超时"));
-      }, 185000);
-      this.requests.set(id, { resolve, reject, timer });
-      try {
-        this.child.postMessage({
-          id,
-          sourceId: source.id,
-          token: source.token,
-          operation,
-          args,
-        });
-      } catch (error) {
-        clearTimeout(timer);
-        this.requests.delete(id);
-        reject(new Error(String(error)));
+  rpc = async (
+    source: Source,
+    operation: string,
+    ...args: any[]
+  ): Promise<any> => {
+    if (this.deps.isClosed()) throw new Error("漫画源服务已关闭");
+    const token = source.token;
+    if (!token) throw new Error("源实例已失效");
+
+    if (operation === "unload") {
+      const entry = this.runtimes.get(source.id);
+      if (entry && entry.token === token) {
+        this.runtimes.delete(source.id);
+        entry.runtime.dispose();
+        return entry.runtime.disposalWarning
+          ? { engineTeardownWarning: entry.runtime.disposalWarning }
+          : null;
       }
-    });
+      return null;
+    }
+
+    let result: any;
+    let runtime: SourceRuntime;
+
+    if (operation === "load") {
+      const prev = this.runtimes.get(source.id);
+      if (prev) {
+        this.runtimes.delete(source.id);
+        prev.runtime.dispose();
+      }
+      runtime = new SourceRuntime(
+        initCode,
+        structuredClone(args[1] as RuntimeState),
+        async (message) => {
+          const current = this.sourcesMap.get(source.id);
+          if (!current || current.token !== token)
+            throw new Error("源实例已失效");
+          const value = await this.deps.getAuth().host(current, message);
+          if (current.token !== token) throw new Error("源实例已失效");
+          return value;
+        },
+        (error) => this.handleRuntimeExit(source.id, token, error),
+      );
+      this.runtimes.set(source.id, { token, runtime });
+      try {
+        result = await runtime.open(args[0]);
+      } catch (error) {
+        if (this.runtimes.get(source.id)?.runtime === runtime) {
+          this.runtimes.delete(source.id);
+        }
+        runtime.dispose();
+        throw error;
+      }
+    } else {
+      const entry = this.runtimes.get(source.id);
+      if (!entry || entry.token !== token) throw new Error("漫画源实例已失效");
+      runtime = entry.runtime;
+      switch (operation) {
+        case "initialize":
+          result = await runtime.initialize();
+          break;
+        case "inspect":
+          result = await runtime.inspect();
+          break;
+        case "call":
+          result = await runtime.call(args[0], args[1]);
+          break;
+        case "has":
+          result = await runtime.has(args[0]);
+          break;
+        case "evaluate":
+          result = await runtime.evaluate(args[0]);
+          break;
+        case "image":
+          result = await sourceImage(runtime, args[0]);
+          break;
+        case "callback":
+          result = await runtime.callback(args[0], args[1]);
+          break;
+        case "state":
+          await runtime.updateState(args[0]);
+          result = null;
+          break;
+        default:
+          throw new Error("未知漫画源操作");
+      }
+    }
+
+    const current = this.sourcesMap.get(source.id);
+    if (!current || current.token !== token) throw new Error("源实例已失效");
+    current.state = runtime.state;
+    this.save(current);
+    return result;
   };
 
   source(id: string) {
@@ -745,11 +739,7 @@ export class ComicSourceRegistry {
 
   close() {
     for (const controller of this.sourceAbort.values()) controller.abort();
-    for (const request of this.requests.values()) {
-      clearTimeout(request.timer);
-      request.reject(new Error("服务关闭"));
-    }
-    this.requests.clear();
-    this.child.kill();
+    for (const entry of this.runtimes.values()) entry.runtime.dispose();
+    this.runtimes.clear();
   }
 }

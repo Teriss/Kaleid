@@ -20,11 +20,12 @@
     "audit:novels:sources": "node scripts/audit-novel-sources-app.mjs",
     "video:prepare": "node scripts/prepare-video.mjs",
     "comic:prepare": "node scripts/prepare-comic.mjs",
+    "rust:prepare": "node scripts/prepare-rust.mjs",
     "test:navigation": "node --experimental-transform-types --test scripts/test-navigation.mjs",
     "test:navigation:playback": "node scripts/test-navigation-playback.mjs",
     "test:video": "node --experimental-transform-types --test scripts/test-video.mjs scripts/test-video-tools.mjs",
-    "predev": "npm run comic:prepare && npm run video:prepare",
-    "prebuild": "npm run comic:prepare && npm run video:prepare",
+    "predev": "npm run rust:prepare && npm run comic:prepare && npm run video:prepare",
+    "prebuild": "npm run rust:prepare && npm run comic:prepare && npm run video:prepare",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build && node --check out/main/index.js",
     "preview": "electron-vite preview",
@@ -88,6 +89,13 @@
       }
     ],
     "extraResources": [
+      {
+        "from": "artifacts/script-runtime",
+        "to": "script-runtime",
+        "filter": [
+          "kaleid-script-host.exe"
+        ]
+      },
       {
         "from": "artifacts/comic-runtime",
         "to": "comic-runtime",
@@ -167,7 +175,6 @@
     "opencc-js": "1.4.2",
     "pinyin-pro": "3.29.3",
     "pixi.js": "8.21.0",
-    "quickjs-emscripten": "0.32.0",
     "react": "^19.3.1",
     "react-colorful": "5.8.1",
     "react-dom": "^19.3.1",

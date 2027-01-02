@@ -88,4 +88,4 @@ Copyright (C) 1999–2026 Igor Pavlov。主要代码使用 LGPL，部分使用 B
 
 ## 其他依赖
 
-QuickJS / quickjs-emscripten、Cheerio、iconv-lite、Sharp 及其他依赖保留各自包内的版权和许可证。精确依赖版本由 `package-lock.json` 固定；本项目的主体许可不覆盖或取消这些独立声明。
+原生 Rust 脚本运行时（`native/kaleid-core`、`native/kaleid-script-host`）使用 QuickJS（经由 `rquickjs`，MIT 许可）、`scraper`、`image`、`encoding_rs` 等 Rust 依赖，精确版本固定在 `native/Cargo.lock`。Cheerio、iconv-lite、Sharp 及其他前端/Node 依赖保留各自包内的版权和许可证，精确版本由 `package-lock.json` 固定；本项目的主体许可不覆盖或取消这些独立声明。
